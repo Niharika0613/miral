@@ -19,7 +19,9 @@ import {
   AlertCircle,
   FileText,
   UserPlus,
-  LogIn
+  LogIn,
+  Globe,
+  BrainCircuit
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -76,6 +78,30 @@ export default function Practice() {
   const recognitionRef = useRef<any>(null);
   const isRecordingRef = useRef(false);
   const sessionStartTimeRef = useRef<number>(0);
+  const [speechLang, setSpeechLang] = useState<'en-IN' | 'hi-IN' | 'en-US'>(() => {
+    try {
+      const saved = localStorage.getItem('vanidarpan_speech_lang');
+      if (saved === 'en-IN' || saved === 'hi-IN' || saved === 'en-US') return saved;
+      const nav = (navigator.language || 'en-IN').toLowerCase();
+      if (nav.startsWith('hi')) return 'hi-IN';
+      return nav.includes('in') ? 'en-IN' : 'en-US';
+    } catch {
+      return 'en-IN';
+    }
+  });
+  const speechLangRef = useRef<'en-IN' | 'hi-IN' | 'en-US'>(speechLang);
+  useEffect(() => {
+    speechLangRef.current = speechLang;
+    try { localStorage.setItem('vanidarpan_speech_lang', speechLang); } catch {}
+  }, [speechLang]);
+
+  const [liveCoachFeedback, setLiveCoachFeedback] = useState<{
+    summary: string;
+    score: number;
+    tip: string;
+    updatedAt: string;
+  } | null>(null);
+  const [isFetchingLiveCoach, setIsFetchingLiveCoach] = useState(false);
 
   // Micro-Warmup State
   const [isWarmupOpen, setIsWarmupOpen] = useState(false);
@@ -115,7 +141,29 @@ export default function Practice() {
     }
   }, [liveTranscript]);
 
-  // Speech Recognition Stream & Mobile Mic Handler with Resilient Fresh-Instance Auto-Restart
+  // Bilingual (English + Hindi) accurate filler counter
+  const countFillersAccurate = useCallback((text: string): number => {
+    if (!text) return 0;
+    const fillerRules = [
+      /\b(um+|uh+|uhm+|er+|ah+|ahm+|hmm+|huh+)\b/gi,
+      /\b(you know|i mean|kind of|kinda|sort of|at the end of the day|to be honest|you see)\b/gi,
+      /\b(basically|actually|literally|essentially|practically)\b/gi,
+      /\b(matlab|yaani|aur kya|and all that|something like that|hai na|woh kya hai|samjhe|theek hai|achha|dekho|suniye|arey)\b/gi,
+      /\b(so yeah|anyway|anyways)\b/gi,
+      /\b([a-zA-Z]{2,})\s+\1\b/gi,
+      /\bbecause\s+(good morning|my name|hello|hi)\b/gi,
+      /\b(like)\b/gi,
+      /(?:^|\s)(मतलब|यानी|अच्छा|देखो|सुनिए|है ना|ठीक है|हूँ|उम)(?=\s|$)/g
+    ];
+    let count = 0;
+    fillerRules.forEach(pattern => {
+      const matches = text.match(pattern);
+      if (matches) count += matches.length;
+    });
+    return count;
+  }, []);
+
+  // Speech Recognition Stream with Accurate Final/Interim Separation & Hindi (hi-IN) Support
   const startAudioStream = useCallback(() => {
     const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRecognition) {
@@ -131,7 +179,7 @@ export default function Practice() {
 
       try {
         if (recognitionRef.current) {
-          try { recognitionRef.current.abort(); } catch {}
+          try { recognitionRef.current.onend = null; recognitionRef.current.stop(); } catch {}
           recognitionRef.current = null;
         }
 
@@ -139,10 +187,9 @@ export default function Practice() {
         recognition.continuous = true;
         recognition.interimResults = true;
         recognition.maxAlternatives = 1;
+        recognition.lang = speechLangRef.current || 'en-IN';
 
-        // Auto-detect browser/regional English dialect (e.g. en-IN for Indian speakers)
-        const userLang = navigator.language || 'en-US';
-        recognition.lang = userLang.toLowerCase().includes('in') ? 'en-IN' : 'en-US';
+        let instanceFinal = '';
 
         recognition.onstart = () => {
           if (isRecordingRef.current) {
@@ -151,17 +198,26 @@ export default function Practice() {
         };
 
         recognition.onresult = (event: any) => {
-          let currentChunk = '';
+          let finalPart = '';
+          let interimPart = '';
           for (let i = 0; i < event.results.length; i++) {
-            currentChunk += event.results[i][0].transcript + ' ';
+            const res = event.results[i];
+            const txt = (res[0]?.transcript || '').trim();
+            if (!txt) continue;
+            if (res.isFinal) {
+              finalPart += (finalPart ? ' ' : '') + txt;
+            } else {
+              interimPart += (interimPart ? ' ' : '') + txt;
+            }
           }
-          activeSessionTextRef.current = currentChunk.trim();
 
-          const combined = (persistedTranscriptRef.current + ' ' + activeSessionTextRef.current).trim();
+          instanceFinal = finalPart;
+          activeSessionTextRef.current = [finalPart, interimPart].filter(Boolean).join(' ').trim();
+
+          const combined = [persistedTranscriptRef.current, activeSessionTextRef.current].filter(Boolean).join(' ').trim();
           if (combined) {
             setLiveTranscript(combined);
 
-            // Track active speaking interval (extend if within 2.2s of last utterance, else start new chunk)
             const now = Date.now();
             const intervals = speechIntervalsRef.current;
             if (intervals.length > 0 && (now - intervals[intervals.length - 1].end) < 2200) {
@@ -171,14 +227,12 @@ export default function Practice() {
             }
 
             const words = combined.split(/\s+/).filter(Boolean);
-            // Calculate speaking time ONLY while actively speaking (not total elapsed idle time)
             const rawActiveSpeakingSecs = intervals.reduce(
-              (sum, inv) => sum + Math.max(0.6, (inv.end - inv.start) / 1000), 
+              (sum, inv) => sum + Math.max(0.6, (inv.end - inv.start) / 1000),
               0
             );
-            // Upper speed guard (~190 WPM max ceiling so 1-2 words don't explode WPM)
             const activeSpeakingSeconds = Math.max(words.length * 0.31, rawActiveSpeakingSecs);
-            
+
             if (words.length > 0 && activeSpeakingSeconds >= 1.5) {
               const rawWpm = Math.round(words.length / (activeSpeakingSeconds / 60));
               setEstimatedWPM(Math.min(210, Math.max(50, rawWpm)));
@@ -186,45 +240,34 @@ export default function Practice() {
               setEstimatedWPM(135);
             }
 
-            const fillerRules = [
-              /\b(um+|uh+|uhm+|er+|ah+|ahm+|hmm+|huh+)\b/gi,
-              /\b(you know|i mean|kind of|kinda|sort of|at the end of the day|to be honest|you see)\b/gi,
-              /\b(basically|actually|literally|essentially|practically)\b/gi,
-              /\b(matlab|yaani|aur kya|and all that|something like that|hai na)\b/gi,
-              /\b(so yeah|anyway|anyways)\b/gi,
-              /\b([a-zA-Z]{2,})\s+\1\b/gi,
-              /\bbecause\s+(good morning|my name|hello|hi)\b/gi,
-              /\b(like)\b/gi
-            ];
-            let count = 0;
-            fillerRules.forEach(pattern => {
-              const matches = combined.match(pattern);
-              if (matches) count += matches.length;
-            });
-            setFillerWordsCount(count);
+            setFillerWordsCount(countFillersAccurate(combined));
           }
         };
 
         recognition.onerror = (e: any) => {
-          // Log transient browser warnings (no-speech, network timeout)
-          console.warn("Speech recognition notice:", e?.error);
+          const errType = e?.error;
+          if (errType === 'not-allowed' || errType === 'service-not-allowed') {
+            setIsAudioStreaming(false);
+          } else {
+            console.warn("Speech recognition notice:", errType);
+          }
         };
 
         recognition.onend = () => {
-          // Flush active session text into cumulative persisted transcript
-          if (activeSessionTextRef.current) {
-            persistedTranscriptRef.current = (persistedTranscriptRef.current + ' ' + activeSessionTextRef.current).trim();
+          const toFlush = instanceFinal || activeSessionTextRef.current;
+          if (toFlush) {
+            persistedTranscriptRef.current = [persistedTranscriptRef.current, toFlush].filter(Boolean).join(' ').trim();
             activeSessionTextRef.current = '';
+            instanceFinal = '';
+            setLiveTranscript(persistedTranscriptRef.current);
           }
 
-          // Chromium disallows re-calling .start() on a finished SpeechRecognition instance.
-          // Creating a fresh instance guarantees uninterrupted transcription for sessions of any length.
           if (isRecordingRef.current) {
             setTimeout(() => {
               if (isRecordingRef.current) {
                 initRecognitionSession();
               }
-            }, 80);
+            }, 50);
           } else {
             setIsAudioStreaming(false);
           }
@@ -243,18 +286,21 @@ export default function Practice() {
     };
 
     initRecognitionSession();
-  }, []);
+  }, [countFillersAccurate]);
 
   const stopAudioStream = useCallback(() => {
     isRecordingRef.current = false;
     if (activeSessionTextRef.current) {
-      persistedTranscriptRef.current = (persistedTranscriptRef.current + ' ' + activeSessionTextRef.current).trim();
+      persistedTranscriptRef.current = [persistedTranscriptRef.current, activeSessionTextRef.current].filter(Boolean).join(' ').trim();
       activeSessionTextRef.current = '';
+      setLiveTranscript(persistedTranscriptRef.current);
     }
     if (recognitionRef.current) {
       try {
-        recognitionRef.current.abort();
-      } catch {}
+        recognitionRef.current.stop();
+      } catch {
+        try { recognitionRef.current.abort(); } catch {}
+      }
       recognitionRef.current = null;
       setIsAudioStreaming(false);
     }
@@ -361,6 +407,18 @@ export default function Practice() {
               activeHint = 'Align posture centered with camera';
             }
 
+            if (!activeHint) {
+              if (estimatedWPMRef.current > 170) {
+                activeHint = speechLangRef.current === 'hi-IN'
+                  ? `बोलने की गति तेज़ है (${estimatedWPMRef.current} WPM) — थोड़ा रुककर बोलें`
+                  : `Speaking too fast (${estimatedWPMRef.current} WPM) — pause briefly between points`;
+              } else if (estimatedWPMRef.current > 0 && estimatedWPMRef.current < 105) {
+                activeHint = speechLangRef.current === 'hi-IN'
+                  ? `गति थोड़ी बढ़ाएं (${estimatedWPMRef.current} WPM) — आत्मविश्वास से बोलें`
+                  : `Pick up pace slightly (${estimatedWPMRef.current} WPM) for stronger energy`;
+              }
+            }
+
             if (activeHint) {
               setSuggestionMessage(activeHint);
               setShowSuggestion(true);
@@ -380,7 +438,81 @@ export default function Practice() {
       animationId = requestAnimationFrame(processFrame);
     }
     return () => cancelAnimationFrame(animationId);
-  }, [isReady, isModelLoading, isRecording, videoRef, showSuggestion]);
+  }, [isReady, isModelLoading, isRecording, videoRef]);
+
+  // Refs for real-time AI overall coaching loop
+  const estimatedWPMRef = useRef(0);
+  useEffect(() => { estimatedWPMRef.current = estimatedWPM; }, [estimatedWPM]);
+
+  const liveSnapshotRef = useRef({
+    eyeContactPercentage: 85,
+    postureScore: 85,
+    wordsPerMinute: 0,
+    fillerWordsCount: 0,
+    duration: 0,
+    topic: '',
+    transcript: '',
+    facePosition: 'center',
+    headTilt: 'straight',
+    isInFrame: true,
+    language: 'en-IN',
+  });
+
+  useEffect(() => {
+    liveSnapshotRef.current = {
+      eyeContactPercentage: liveEyeScore,
+      postureScore,
+      wordsPerMinute: estimatedWPM,
+      fillerWordsCount,
+      duration,
+      topic: topic || 'General Practice Session',
+      transcript: liveTranscript,
+      facePosition,
+      headTilt,
+      isInFrame,
+      language: speechLang,
+    };
+  }, [liveEyeScore, postureScore, estimatedWPM, fillerWordsCount, duration, topic, liveTranscript, facePosition, headTilt, isInFrame, speechLang]);
+
+  // Periodic Real-Time Overall AI Feedback (every 18s during active practice)
+  useEffect(() => {
+    if (!isRecording) {
+      return;
+    }
+    const fetchLiveCoach = async () => {
+      const snap = liveSnapshotRef.current;
+      if (snap.duration < 8) return;
+      setIsFetchingLiveCoach(true);
+      try {
+        const resp = await fetch('/api/feedback/live', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(snap),
+        });
+        if (resp.ok) {
+          const data = await resp.json();
+          const tip = (data.improvements && data.improvements[0]) || (data.role_specific_tips && data.role_specific_tips[0]) || (data.strengths && data.strengths[0]) || '';
+          setLiveCoachFeedback({
+            summary: data.summary || 'Maintain steady eye contact and clear vocal pacing.',
+            score: data.confidence_score || Math.round((snap.eyeContactPercentage * 0.4) + (snap.postureScore * 0.35) + 20),
+            tip,
+            updatedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+          });
+        }
+      } catch {
+        // Silent local fallback if network hiccups
+      } finally {
+        setIsFetchingLiveCoach(false);
+      }
+    };
+
+    const initialTimer = setTimeout(fetchLiveCoach, 10000);
+    const interval = setInterval(fetchLiveCoach, 18000);
+    return () => {
+      clearTimeout(initialTimer);
+      clearInterval(interval);
+    };
+  }, [isRecording]);
 
   // Session Duration Timer
   useEffect(() => {
@@ -407,6 +539,7 @@ export default function Practice() {
       setLiveTranscript('');
       setFillerWordsCount(0);
       setEstimatedWPM(0);
+      setLiveCoachFeedback(null);
       persistedTranscriptRef.current = '';
       activeSessionTextRef.current = '';
       speechIntervalsRef.current = [];
@@ -457,6 +590,7 @@ export default function Practice() {
       setLiveTranscript('');
       setFillerWordsCount(0);
       setEstimatedWPM(0);
+      setLiveCoachFeedback(null);
       speechIntervalsRef.current = [];
 
       toast({
@@ -601,6 +735,7 @@ export default function Practice() {
       const localBackup = {
         id: targetSessionId,
         topic: activeTopic,
+        language: speechLang,
         userId: userId || undefined,
         duration: actualDuration,
         eyeContactPercentage: finalEyeContact,
@@ -640,12 +775,33 @@ export default function Practice() {
       formData.append('transcript', resolvedTranscript || '');
       formData.append('eyeContactData', JSON.stringify(eyeContactData));
       formData.append('postureData', JSON.stringify(postureData));
+      formData.append('language', speechLang);
 
       try {
-        await fetch(`/api/sessions/${targetSessionId}/complete`, {
+        const resp = await fetch(`/api/sessions/${targetSessionId}/complete`, {
           method: 'POST',
           body: formData,
         });
+        if (resp.ok) {
+          const data = await resp.json();
+          const mergedSession = {
+            ...localBackup,
+            ...(data.session || {}),
+            strengths: (data.session?.strengths && data.session.strengths.length > 0) ? data.session.strengths : localBackup.strengths,
+            improvements: (data.session?.improvements && data.session.improvements.length > 0) ? data.session.improvements : localBackup.improvements,
+            aiSummary: data.aiSummary || undefined,
+            progressInsights: data.progressInsights || undefined,
+          };
+          sessionStorage.setItem(`session_data_${targetSessionId}`, JSON.stringify(mergedSession));
+          sessionStorage.setItem('last_completed_session', JSON.stringify(mergedSession));
+          try {
+            const userStorageKey = userId ? `miral_completed_sessions_${userId}` : 'miral_completed_sessions_guest';
+            const storedStr = localStorage.getItem(userStorageKey);
+            const existingList = storedStr ? JSON.parse(storedStr) : [];
+            const filtered = Array.isArray(existingList) ? existingList.filter((s: any) => s && s.id !== targetSessionId) : [];
+            localStorage.setItem(userStorageKey, JSON.stringify([mergedSession, ...filtered]));
+          } catch {}
+        }
       } catch (postErr) {
         console.warn("Backend sync notice:", postErr);
       }
@@ -748,6 +904,45 @@ export default function Practice() {
               {fillerWordsCount} detected
             </Badge>
           </div>
+        </div>
+
+        {/* Real-Time Overall AI Coach Nudge */}
+        <div className="pt-3 border-t border-border/50 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-primary flex items-center gap-1.5">
+              <BrainCircuit className="h-3.5 w-3.5" />
+              Real-Time Overall Feedback
+            </span>
+            {liveCoachFeedback ? (
+              <Badge variant="default" className="text-[10px] font-bold">
+                Live Score: {liveCoachFeedback.score}%
+              </Badge>
+            ) : isFetchingLiveCoach ? (
+              <Badge variant="outline" className="text-[10px]">Analyzing...</Badge>
+            ) : (
+              <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                {isRecording ? 'Calibrating (10s)' : 'Ready'}
+              </Badge>
+            )}
+          </div>
+          {liveCoachFeedback ? (
+            <div className="p-2.5 rounded-lg bg-primary/5 border border-primary/20 space-y-1">
+              <p className="text-[11px] font-medium text-foreground leading-relaxed">
+                {liveCoachFeedback.summary}
+              </p>
+              {liveCoachFeedback.tip && (
+                <p className="text-[10px] text-primary font-semibold leading-snug">
+                  Tip: {liveCoachFeedback.tip}
+                </p>
+              )}
+            </div>
+          ) : (
+            <p className="text-[11px] text-muted-foreground leading-relaxed">
+              {isRecording
+                ? 'Listening to your speech and tracking gaze & posture to generate live coaching...'
+                : 'Start practice to receive live AI feedback on your delivery every 18 seconds.'}
+            </p>
+          )}
         </div>
       </CardContent>
     </Card>
@@ -946,15 +1141,33 @@ export default function Practice() {
       <Card className="border border-border/60 bg-card shadow-xs">
         <CardContent className="p-3 sm:p-4 flex flex-col sm:flex-row items-center justify-between gap-3">
           {!isRecording ? (
-            <div className="flex-1 w-full space-y-1">
-              <Label htmlFor="topic-input" className="text-xs font-semibold text-foreground">Practice Topic / Question</Label>
-              <Input
-                id="topic-input"
-                placeholder="e.g., Campus Placement HR, System Design, Debate on AI"
-                value={topic}
-                onChange={(e) => setTopic(e.target.value)}
-                className="text-xs h-8 sm:h-9"
-              />
+            <div className="flex-1 w-full flex flex-col sm:flex-row gap-2.5">
+              <div className="flex-1 space-y-1">
+                <Label htmlFor="topic-input" className="text-xs font-semibold text-foreground">Practice Topic / Question</Label>
+                <Input
+                  id="topic-input"
+                  placeholder="e.g., Campus Placement HR, System Design, Debate on AI"
+                  value={topic}
+                  onChange={(e) => setTopic(e.target.value)}
+                  className="text-xs h-8 sm:h-9"
+                />
+              </div>
+              <div className="w-full sm:w-44 space-y-1">
+                <Label htmlFor="speech-lang-select" className="text-xs font-semibold text-foreground flex items-center gap-1">
+                  <Globe className="h-3 w-3 text-primary" />
+                  <span>Speech Language</span>
+                </Label>
+                <select
+                  id="speech-lang-select"
+                  value={speechLang}
+                  onChange={(e) => setSpeechLang(e.target.value as 'en-IN' | 'hi-IN' | 'en-US')}
+                  className="w-full h-8 sm:h-9 rounded-md border border-input bg-background px-2.5 text-xs font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                >
+                  <option value="en-IN">English (India)</option>
+                  <option value="hi-IN">हिन्दी (Hindi)</option>
+                  <option value="en-US">English (US)</option>
+                </select>
+              </div>
             </div>
           ) : (
             <div className="flex items-center gap-3">

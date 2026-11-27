@@ -36,7 +36,6 @@ export function Navigation() {
     { path: "/practice", label: "Practice", icon: Video, isPrimary: true },
     { path: "/scenarios", label: "Scenarios", icon: Compass },
     { path: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-    { path: "/tpo", label: "TPO Portal", icon: Building2, isTpo: true },
     { path: "/pricing", label: "Plans", icon: Tag },
     { path: "/learning", label: "Learn", icon: Sparkles },
     { path: "/faq", label: "FAQ", icon: HelpCircle },
@@ -62,27 +61,7 @@ export function Navigation() {
               const Icon = item.icon;
               const isActive = location === item.path;
 
-              if (item.isTpo) {
-                return (
-                  <Link key={item.path} href={item.path}>
-                    <Button
-                      variant={isActive ? "secondary" : "outline"}
-                      size="sm"
-                      className={`gap-1.5 text-xs font-semibold h-8 px-2.5 rounded-md border transition-all ${
-                        isActive
-                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
-                          : 'border-indigo-200 dark:border-indigo-800/80 text-indigo-700 dark:text-indigo-300 bg-indigo-50/60 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50'
-                      }`}
-                    >
-                      <Building2 className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-                      <span>{item.label}</span>
-                      <span className="text-[9px] bg-indigo-200 dark:bg-indigo-800 text-indigo-900 dark:text-indigo-200 px-1 rounded-sm font-bold">
-                        Pilot
-                      </span>
-                    </Button>
-                  </Link>
-                );
-              }
+
 
               return (
                 <Link key={item.path} href={item.path}>
@@ -182,11 +161,7 @@ export function Navigation() {
                       <Icon className="h-4 w-4" />
                       <span>{item.label}</span>
                     </div>
-                    {item.isTpo && (
-                      <span className="text-[9px] bg-indigo-100 dark:bg-indigo-900 text-indigo-700 dark:text-indigo-300 px-1 rounded font-bold">
-                        TPO
-                      </span>
-                    )}
+
                   </div>
                 </Link>
               );

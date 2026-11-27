@@ -18,9 +18,11 @@ import {
   ArrowRight,
   Send,
   Check,
-  Loader2
+  Loader2,
+  Play
 } from 'lucide-react';
-import { Link } from 'wouter';
+import { Link, useLocation } from 'wouter';
+import { getUserPlan } from '@/utils/auth';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -44,24 +46,35 @@ interface Resource {
   enrolled?: string;
   price?: string;
   color?: string;
+  practiceTopic?: string;
+  practiceScript?: string;
+  modules?: Array<{ title: string; summary: string; keyTakeaway: string }>;
 }
 
 const ALL_RESOURCES: Resource[] = [
-  // --- PRO CURATED MASTERCLASSES (VaniDarpan Communication Lab & Verified Frameworks) ---
+  // --- PRO CURATED MASTERCLASSES (Unlocked Free in Campus Pilot) ---
   {
     id: 101,
     title: 'Executive Speech & Boardroom Presence Framework',
-    description: 'A structured 6-module curriculum on commanding audience attention, eliminating hesitation markers, and structuring high-stakes presentations.',
+    description: 'A structured 4-module curriculum on commanding audience attention, eliminating hesitation markers, and structuring high-stakes presentations.',
     type: 'Masterclass',
     icon: Award,
-    duration: '4.5 Hours • Certified Framework',
+    duration: '4.5 Hours • 4 Core Modules',
     level: 'Advanced',
     url: '#',
     source: 'VaniDarpan Communication Lab',
     isPremium: true,
     isSponsored: false,
     instructor: 'VaniDarpan Executive Curriculum',
-    price: 'Included in VaniDarpan Pro',
+    price: 'Free in Campus Pilot',
+    practiceTopic: 'Executive Boardroom Presentation',
+    practiceScript: "Good morning everyone. Today I want to address three critical pillars of our upcoming roadmap: operational efficiency, user retention, and measurable scalability. First, by streamlining our core workflow, we reduced latency by 35%. Second, our iterative feedback loop ensures every feature solves a real user bottleneck. Let's align on our Q3 milestones.",
+    modules: [
+      { title: 'Module 1: Camera Gaze & Anchor Stance', summary: 'Hold 80%+ lens fixation during key thesis statements to build instant virtual authority.', keyTakeaway: 'Look at the green camera dot—not your own preview.' },
+      { title: 'Module 2: Eliminating Reflexive Fillers', summary: 'Replace "um", "basically", and "like" with an intentional 1-second silent breath.', keyTakeaway: 'Silence sounds confident; fillers signal uncertainty.' },
+      { title: 'Module 3: The Rule of Three Structuring', summary: 'Organize any complex topic into 3 memorable pillars with clear transitions.', keyTakeaway: 'State your 3 points upfront, then unpack each cleanly.' },
+      { title: 'Module 4: Vocal Cadence Calibration (135-150 WPM)', summary: 'Use pitch modulation and strategic pauses before your closing call-to-action.', keyTakeaway: 'Slow down 15% on your final takeaway sentence.' },
+    ],
   },
   {
     id: 102,
@@ -69,14 +82,22 @@ const ALL_RESOURCES: Resource[] = [
     description: 'Master behavioral HR rounds, technical project walkthroughs, and case discussions with industry-standard STAR and PREP communication models.',
     type: 'Masterclass',
     icon: Briefcase,
-    duration: '3.5 Hours • 12 Modules',
+    duration: '3.5 Hours • 4 Core Modules',
     level: 'Intermediate',
     url: '#',
     source: 'Placement Readiness Series',
     isPremium: true,
     isSponsored: false,
     instructor: 'VaniDarpan Placement Lab',
-    price: 'Included in VaniDarpan Pro',
+    price: 'Free in Campus Pilot',
+    practiceTopic: 'Campus Placement HR & Technical Interview',
+    practiceScript: "Good morning. My name is [Your Name], and I am a final-year engineering student specializing in Computer Science. During my capstone project, our team faced slow database queries under concurrent load (Situation). I was tasked with optimizing backend throughput (Task). I introduced connection pooling and composite indexing (Action), which cut response latency by 45% (Result).",
+    modules: [
+      { title: 'Module 1: The 45-Second Self-Introduction', summary: 'Open with one crisp greeting, academic degree, core project, and role alignment.', keyTakeaway: 'Never say "Myself [Name]" — use "My name is [Name]".' },
+      { title: 'Module 2: Behavioral Mastery with STAR', summary: 'Quantify Situation, Task, Action, and Measurable Result in under 90 seconds.', keyTakeaway: 'Spend 50% of your answer on YOUR specific Action & Result.' },
+      { title: 'Module 3: Technical Project Defense (PREP)', summary: 'Point → Reason → Architecture Example → Point for system design questions.', keyTakeaway: 'Always justify why you chose SQL/NoSQL or a specific stack.' },
+      { title: 'Module 4: Handling Stress & Follow-Up Questions', summary: 'Stay composed when challenged by interviewers using bridging phrases.', keyTakeaway: 'Use "That is a great edge case — here is how I would handle it..."' },
+    ],
   },
   {
     id: 103,
@@ -91,7 +112,36 @@ const ALL_RESOURCES: Resource[] = [
     isPremium: true,
     isSponsored: false,
     instructor: 'VaniDarpan Pitch Lab',
-    price: 'Included in VaniDarpan Pro',
+    price: 'Free in Campus Pilot',
+    practiceTopic: '60-Second Startup & Hackathon Pitch',
+    practiceScript: "Every year, over 1.5 million Indian graduates struggle in placement interviews not because they lack coding skills, but because they lack structured communication confidence. Meet VaniDarpan — an AI practice mirror that tracks eye gaze, posture, and speech cadence in real time. With 100% private in-browser vision, we help colleges make every student recruiter-ready.",
+    modules: [
+      { title: 'Module 1: The 15-Second Pain-Point Hook', summary: 'Dramatize the real user problem before mentioning your tech stack.', keyTakeaway: 'Judges remember the problem magnitude before the solution.' },
+      { title: 'Module 2: Solution & Unfair Advantage', summary: 'Explain what makes your approach 10x faster, cheaper, or more accurate.', keyTakeaway: 'Quantify your edge in one crisp comparison.' },
+      { title: 'Module 3: Traction & Closing Ask', summary: 'End with pilot numbers, user validation, and a clear next step.', keyTakeaway: 'Never end a pitch with "Thank you, that is all" — end with impact.' },
+    ],
+  },
+  {
+    id: 104,
+    title: 'Hindi & Bilingual Executive Speaking Mastery (हिन्दी + English)',
+    description: 'Build effortless stage confidence in Hindi and Hinglish for campus debates, anchoring, leadership speeches, and client communication.',
+    type: 'Masterclass',
+    icon: Zap,
+    duration: '2.0 Hours • Bilingual Drills',
+    level: 'Beginner',
+    url: '#',
+    source: 'VaniDarpan Bhasha Lab',
+    isPremium: true,
+    isSponsored: false,
+    instructor: 'VaniDarpan Communication Lab',
+    price: 'Free in Campus Pilot',
+    practiceTopic: 'Hindi Public Speaking & Leadership Speech',
+    practiceScript: "नमस्कार सभी को। आज मैं आपके सामने आत्मविश्वास और प्रभावी संवाद के तीन मुख्य बिंदुओं पर बात करना चाहता हूँ। पहला, स्पष्ट उच्चारण और सही गति। दूसरा, श्रोताओं से सीधे आँखों का संपर्क। और तीसरा, अपने विचारों को सरल और सटीक उदाहरणों के साथ प्रस्तुत करना। धन्यवाद।",
+    modules: [
+      { title: 'Module 1: Clear Hindi Articulation (स्पष्ट उच्चारण)', summary: 'Eliminate rushed syllables and practice 130 WPM balanced Hindi cadence.', keyTakeaway: 'Switch Practice Studio language to हिन्दी (Hindi) for live tracking.' },
+      { title: 'Module 2: Cutting Hinglish Fillers', summary: 'Reduce "matlab", "yaani", "hai na", and "achha" using 1-second silent pauses.', keyTakeaway: 'Pause cleanly between sentences instead of bridging with "matlab".' },
+      { title: 'Module 3: Stage Anchoring & Debate Opening', summary: 'Open with warmth, state your core thesis in 15 seconds, and close memorably.', keyTakeaway: 'Strong opening + strong closing = unforgettable speech.' },
+    ],
   },
 
   // --- FREE CURATED HIGH-QUALITY RESOURCES ---
@@ -207,6 +257,8 @@ const ALL_RESOURCES: Resource[] = [
 
 export default function LearningResources() {
   const { toast } = useToast();
+  const [, setLocation] = useLocation();
+  const userPlan = getUserPlan();
   const [filter, setFilter] = useState<'all' | 'masterclasses' | 'free' | 'videos' | 'articles'>('all');
   const [unlockModalOpen, setUnlockModalOpen] = useState(false);
   const [selectedPremiumResource, setSelectedPremiumResource] = useState<Resource | null>(null);
@@ -442,8 +494,8 @@ export default function LearningResources() {
                       
                       {resource.isPremium && (
                         <Badge className="bg-gradient-to-r from-amber-500 to-amber-600 text-white text-[10px] font-bold gap-1 px-1.5">
-                          <Lock className="h-2.5 w-2.5" />
-                          <span>PRO LOCKED</span>
+                          {userPlan.isPro ? <CheckCircle2 className="h-2.5 w-2.5" /> : <Lock className="h-2.5 w-2.5" />}
+                          <span>{userPlan.isPro ? 'PILOT UNLOCKED' : 'PRO LOCKED'}</span>
                         </Badge>
                       )}
 
@@ -498,8 +550,8 @@ export default function LearningResources() {
                       onClick={() => handleResourceClick(resource)}
                       className="w-full text-xs font-semibold h-9 gap-2 bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs"
                     >
-                      <Lock className="h-3.5 w-3.5" />
-                      <span>Unlock Masterclass</span>
+                      {userPlan.isPro ? <BookOpen className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+                      <span>{userPlan.isPro ? 'Open Masterclass & Practice' : 'Unlock Masterclass'}</span>
                     </Button>
                   ) : (
                     <Button 
@@ -563,60 +615,111 @@ export default function LearningResources() {
 
       </div>
 
-      {/* ===================== PRO UNLOCK MODAL ===================== */}
+      {/* ===================== MASTERCLASS CURRICULUM & PILOT MODAL ===================== */}
       <Dialog open={unlockModalOpen} onOpenChange={setUnlockModalOpen}>
-        <DialogContent className="sm:max-w-md bg-white dark:bg-[#0e1322] border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100">
+        <DialogContent className="sm:max-w-xl max-h-[85vh] overflow-y-auto bg-white dark:bg-[#0e1322] border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100">
           <DialogHeader>
-            <div className="h-10 w-10 rounded-xl bg-indigo-100 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mb-2">
-              <Lock className="h-5 w-5" />
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <div className="h-10 w-10 rounded-xl bg-indigo-100 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+                {userPlan.isPro ? <Award className="h-5 w-5" /> : <Lock className="h-5 w-5" />}
+              </div>
+              {userPlan.isPro && (
+                <Badge className="bg-emerald-600 text-white text-[10px]">
+                  Unlocked Free in Campus Pilot
+                </Badge>
+              )}
             </div>
             <DialogTitle className="text-lg font-bold">
-              {selectedPremiumResource?.title || "Unlock Pro Masterclass"}
+              {selectedPremiumResource?.title || "VaniDarpan Masterclass"}
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              This masterclass is part of the VaniDarpan Pro certified curriculum. Upgrade your plan to unlock all coach masterclasses, unlimited camera analytics, and PDF certificates.
+              {selectedPremiumResource?.description}
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-3 py-2">
-            <div className="p-3.5 rounded-xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/60 dark:bg-indigo-950/30 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-900 dark:text-white">What's Included:</span>
-                <Badge className="bg-indigo-600 text-white text-[10px]">PRO BENEFIT</Badge>
+          {userPlan.isPro && selectedPremiumResource?.modules ? (
+            <div className="space-y-3 py-2">
+              <div className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                Course Curriculum ({selectedPremiumResource.modules.length} Modules)
               </div>
-              <ul className="text-xs space-y-1.5 text-slate-700 dark:text-slate-300">
-                <li className="flex items-center gap-2">
-                  <CheckCircle2 className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                  <span>Full access to all {ALL_RESOURCES.filter(r => r.isPremium).length} certified coach masterclasses</span>
-                </li>
-                <li className="flex items-center gap-2">
-                  <CheckCircle2 className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                  <span>Unlimited practice sessions with real-time cues</span>
-                </li>
-                <li className="flex items-center gap-2">
-                  <CheckCircle2 className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                  <span>Detailed diagnostic scorecards & downloadable PDF reports</span>
-                </li>
-              </ul>
+              <div className="space-y-2.5">
+                {selectedPremiumResource.modules.map((mod, idx) => (
+                  <div key={idx} className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 space-y-1">
+                    <div className="text-xs font-bold text-slate-900 dark:text-white">{mod.title}</div>
+                    <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">{mod.summary}</p>
+                    <p className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
+                      Key Takeaway: {mod.keyTakeaway}
+                    </p>
+                  </div>
+                ))}
+              </div>
+              {selectedPremiumResource.practiceScript && (
+                <div className="p-3 rounded-xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/50 dark:bg-indigo-950/30 space-y-1">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                    Guided Teleprompter Drill Included
+                  </div>
+                  <p className="text-xs italic text-slate-700 dark:text-slate-300 leading-relaxed">
+                    "{selectedPremiumResource.practiceScript}"
+                  </p>
+                </div>
+              )}
             </div>
-          </div>
+          ) : (
+            <div className="space-y-3 py-2">
+              <div className="p-3.5 rounded-xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/60 dark:bg-indigo-950/30 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-900 dark:text-white">What's Included:</span>
+                  <Badge className="bg-indigo-600 text-white text-[10px]">PRO BENEFIT</Badge>
+                </div>
+                <ul className="text-xs space-y-1.5 text-slate-700 dark:text-slate-300">
+                  <li className="flex items-center gap-2">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    <span>Full access to all {ALL_RESOURCES.filter(r => r.isPremium).length} certified coach masterclasses</span>
+                  </li>
+                  <li className="flex items-center gap-2">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    <span>Unlimited practice sessions with real-time cues</span>
+                  </li>
+                </ul>
+              </div>
+            </div>
+          )}
 
           <div className="flex flex-col sm:flex-row gap-2 pt-2">
-            <Link href="/pricing" className="w-full">
-              <Button 
-                onClick={() => setUnlockModalOpen(false)}
-                className="w-full text-xs font-semibold h-10 bg-indigo-600 hover:bg-indigo-700 text-white"
+            {userPlan.isPro ? (
+              <Button
+                onClick={() => {
+                  if (selectedPremiumResource?.practiceTopic) {
+                    sessionStorage.setItem('preferredTopic', selectedPremiumResource.practiceTopic);
+                  }
+                  if (selectedPremiumResource?.practiceScript) {
+                    sessionStorage.setItem('practiceScript', selectedPremiumResource.practiceScript);
+                  }
+                  setUnlockModalOpen(false);
+                  setLocation('/practice');
+                }}
+                className="w-full text-xs font-semibold h-10 bg-indigo-600 hover:bg-indigo-700 text-white gap-1.5"
               >
-                <span>View Pro Plans & Upgrade</span>
-                <ArrowRight className="h-3.5 w-3.5 ml-1" />
+                <Play className="h-3.5 w-3.5 fill-current" />
+                <span>Launch Guided Practice in Studio</span>
               </Button>
-            </Link>
-            <Button 
+            ) : (
+              <Link href="/pricing" className="w-full">
+                <Button
+                  onClick={() => setUnlockModalOpen(false)}
+                  className="w-full text-xs font-semibold h-10 bg-indigo-600 hover:bg-indigo-700 text-white"
+                >
+                  <span>View Pro Plans & Upgrade</span>
+                  <ArrowRight className="h-3.5 w-3.5 ml-1" />
+                </Button>
+              </Link>
+            )}
+            <Button
               variant="outline"
               onClick={() => setUnlockModalOpen(false)}
               className="w-full sm:w-auto text-xs font-semibold h-10 border-slate-200 dark:border-slate-800"
             >
-              Cancel
+              Close
             </Button>
           </div>
         </DialogContent>

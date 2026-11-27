@@ -1,4 +1,5 @@
 // client/src/pages/home.tsx
+import { isLoggedIn } from '@/utils/auth';
 import { useState, useEffect } from 'react';
 import { Link, useLocation } from 'wouter';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -317,13 +318,23 @@ export default function Home() {
               </Button>
             </Link>
 
-            <Link href="/tpo">
-              <Button size="lg" variant="outline" className="w-full sm:w-auto text-sm font-semibold h-11 px-6 gap-2 border-indigo-200 dark:border-indigo-800/80 bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-slate-800 shadow-2xs transition-transform hover:scale-[1.02] group">
-                <Building2 className="h-4 w-4 text-indigo-600 dark:text-indigo-400 group-hover:scale-110 transition-transform" />
-                <span>Institutional TPO Portal</span>
-                <ArrowRight className="h-4 w-4 ml-0.5 text-indigo-500 group-hover:translate-x-1 transition-transform" />
-              </Button>
-            </Link>
+            {isLoggedIn() ? (
+              <Link href="/dashboard">
+                <Button size="lg" variant="outline" className="w-full sm:w-auto text-sm font-semibold h-11 px-6 gap-2 border-indigo-200 dark:border-indigo-800/80 bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-slate-800 shadow-2xs transition-transform hover:scale-[1.02] group">
+                  <BarChart3 className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                  <span>View My Dashboard</span>
+                  <ArrowRight className="h-4 w-4 ml-0.5 text-indigo-500 group-hover:translate-x-1 transition-transform" />
+                </Button>
+              </Link>
+            ) : (
+              <Link href="/tpo">
+                <Button size="lg" variant="outline" className="w-full sm:w-auto text-sm font-semibold h-11 px-6 gap-2 border-indigo-200 dark:border-indigo-800/80 bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-slate-800 shadow-2xs transition-transform hover:scale-[1.02] group">
+                  <Building2 className="h-4 w-4 text-indigo-600 dark:text-indigo-400 group-hover:scale-110 transition-transform" />
+                  <span>Institutional TPO Login</span>
+                  <ArrowRight className="h-4 w-4 ml-0.5 text-indigo-500 group-hover:translate-x-1 transition-transform" />
+                </Button>
+              </Link>
+            )}
           </motion.div>
 
           {/* Privacy & Feature Guarantees */}
@@ -616,6 +627,7 @@ export default function Home() {
       </section>
 
       {/* ── 4. INSTITUTIONAL PLACEMENT & TPO SPOTLIGHT (Bold Main Site Section with Redirect) ── */}
+      {!isLoggedIn() && (
       <section className="py-12 sm:py-16 border-b border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#0b0f19]">
         <div className="container max-w-6xl mx-auto px-4 sm:px-6">
           
@@ -715,6 +727,8 @@ export default function Home() {
 
         </div>
       </section>
+
+      )}
 
       {/* ── 5. WHAT VANIDARPAN ANALYZES IN REAL TIME ── */}
       <section className="py-12 sm:py-16 border-b border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#0e1322]">
@@ -969,12 +983,21 @@ export default function Home() {
                   <span>Launch Practice Studio</span>
                 </Button>
               </Link>
-              <Link href="/tpo">
-                <Button size="lg" variant="outline" className="w-full sm:w-auto text-sm font-semibold h-11 px-5 gap-2 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200">
-                  <Building2 className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-                  <span>Open TPO Portal</span>
-                </Button>
-              </Link>
+              {isLoggedIn() ? (
+                <Link href="/dashboard">
+                  <Button size="lg" variant="outline" className="w-full sm:w-auto text-sm font-semibold h-11 px-5 gap-2 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200">
+                    <BarChart3 className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                    <span>Open My Dashboard</span>
+                  </Button>
+                </Link>
+              ) : (
+                <Link href="/tpo">
+                  <Button size="lg" variant="outline" className="w-full sm:w-auto text-sm font-semibold h-11 px-5 gap-2 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200">
+                    <Building2 className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                    <span>TPO Portal Login</span>
+                  </Button>
+                </Link>
+              )}
             </div>
 
             <div className="pt-2 flex flex-wrap items-center justify-center gap-5 text-[11px] text-slate-500 dark:text-slate-400 font-mono">

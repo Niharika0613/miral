@@ -463,6 +463,7 @@ async def complete_session(
     transcript: str = Form(""),
     eyeContactData: str = Form("[]"),
     postureData: str = Form("[]"),
+    language: str = Form("en-IN"),
     audio: Optional[UploadFile] = File(None),
     db: AsyncSession = Depends(get_db)
 ):
@@ -579,59 +580,75 @@ async def complete_session(
             duration
         )
 
-        # === Smart Multi-Modal & Scenario-Aware AI Coaching Feedback ===
+        # === Personalized User-Profile & History-Aware AI Coaching Feedback ===
         session_topic_str = (session.topic if session and session.topic else "General Practice Session")
-        topic_lower = session_topic_str.lower()
-        strengths = []
-        improvements = []
-        
-        # 1. Visual & Gaze Presence
-        if eye_contact_percentage >= 75:
-            strengths.append(f"Commanding camera gaze ({eye_contact_percentage:.0f}%), establishing authoritative virtual executive presence.")
-        elif eye_contact_percentage >= 60:
-            strengths.append(f"Steady eye contact maintained ({eye_contact_percentage:.0f}%) with natural gaze transitions.")
-        else:
-            improvements.append(f"Elevate camera gaze ({eye_contact_percentage:.0f}% recorded). Look directly into the webcam lens to connect with your audience.")
-            
-        # 2. Posture & Physical Energy
-        if posture_score >= 75:
-            strengths.append(f"Upright spinal alignment ({posture_score:.0f}%), projecting confidence and strong diaphragm breath support.")
-        else:
-            improvements.append(f"Address occasional slouching ({posture_score:.0f}% recorded). Roll shoulders back to enhance chest resonance.")
+        user_profile_ctx: Optional[Dict[str, Any]] = None
+        progress_insights: Dict[str, Any] = {
+            "totalSessions": 1,
+            "confidenceDelta": None,
+            "eyeContactDelta": None,
+            "avgConfidence": round(confidence_score, 1),
+            "avgEyeContact": round(eye_contact_percentage, 1),
+            "language": language,
+        }
 
-        # 3. Vocal Cadence & Pacing
-        if 125 <= words_per_minute <= 165:
-            strengths.append(f"Optimal executive speaking cadence ({words_per_minute:.0f} WPM), balancing clarity and persuasive momentum.")
-        elif 0 < words_per_minute < 125:
-            improvements.append(f"Speaking rate was deliberate ({words_per_minute:.0f} WPM). Aim for 130–155 WPM in competitive interviews to project prompt fluency.")
-        elif words_per_minute > 165:
-            improvements.append(f"Rapid vocal delivery ({words_per_minute:.0f} WPM). Insert deliberate pauses between key points to ensure listeners absorb complex ideas.")
+        if session and session.user_id:
+            try:
+                user_obj = await storage.get_user_by_id(session.user_id, db)
+                past_sessions = await storage.get_user_sessions(session.user_id, db)
+                prev_list = [ps for ps in (past_sessions or []) if str(ps.id) != str(session_id) and (ps.duration or 0) > 0]
+                total_past = len(prev_list)
+                candidate_name = (user_obj.name if user_obj and user_obj.name else None)
+                if total_past > 0:
+                    avg_conf = sum((ps.confidence_score or 0) for ps in prev_list) / total_past
+                    avg_eye = sum((ps.eye_contact_percentage or 0) for ps in prev_list) / total_past
+                    avg_wpm = sum((ps.words_per_minute or 0) for ps in prev_list) / total_past
+                    last_ps = prev_list[0]
+                    conf_delta = round(confidence_score - (last_ps.confidence_score or 0), 1)
+                    eye_delta = round(eye_contact_percentage - (last_ps.eye_contact_percentage or 0), 1)
+                    user_profile_ctx = {
+                        "name": candidate_name,
+                        "total_sessions": total_past,
+                        "avg_confidence": avg_conf,
+                        "avg_eye_contact": avg_eye,
+                        "avg_wpm": avg_wpm,
+                        "confidence_delta": conf_delta,
+                        "eye_delta": eye_delta,
+                    }
+                    progress_insights = {
+                        "candidateName": candidate_name,
+                        "totalSessions": total_past + 1,
+                        "confidenceDelta": conf_delta,
+                        "eyeContactDelta": eye_delta,
+                        "avgConfidence": round((avg_conf * total_past + confidence_score) / (total_past + 1), 1),
+                        "avgEyeContact": round((avg_eye * total_past + eye_contact_percentage) / (total_past + 1), 1),
+                        "language": language,
+                    }
+                elif candidate_name:
+                    user_profile_ctx = {"name": candidate_name, "total_sessions": 0}
+                    progress_insights["candidateName"] = candidate_name
+            except Exception as prof_err:
+                print(f"[PROFILE CONTEXT NOTICE] Could not load user history: {prof_err}")
 
-        # 4. Articulation & Fillers
-        if filler_words_count == 0:
-            strengths.append("Disciplined articulation with zero filler crutches ('um', 'like', 'basically') detected.")
-        elif filler_words_count <= 2:
-            strengths.append(f"High verbal fluency with only {filler_words_count} minor filler phrase(s) noted.")
-        else:
-            improvements.append(f"Replace reflexive hesitation sounds ({filler_words_count} filler words detected) with a calm 1-second silent pause.")
+        final_transcript_for_ai = session_transcript if session_transcript else (transcript if transcript else "")
+        ai_result = await generate_feedback(
+            eye_contact_pct=eye_contact_percentage,
+            posture_score=posture_score,
+            wpm=words_per_minute,
+            filler_count=filler_words_count,
+            duration=int(duration),
+            transcript=final_transcript_for_ai,
+            role=session_topic_str,
+            context=f"Session duration: {int(duration)}s, Language: {language}",
+            user_profile=user_profile_ctx,
+            language=language or "en-IN",
+        )
+        strengths = ai_result.get("strengths") or ["Completed the practice session"]
+        improvements = ai_result.get("improvements") or ["Keep practicing to improve"]
+        ai_summary = ai_result.get("summary") or ""
+        progress_insights["aiSummary"] = ai_summary
+        progress_insights["roleSpecificTips"] = ai_result.get("role_specific_tips") or []
 
-        # 5. Scenario-Specific Strategic Mastery
-        if any(k in topic_lower for k in ['hr', 'placement', 'interview', 'behavioral']):
-            strengths.append("Professional interview composure suited for campus and corporate placement panels.")
-            improvements.append("Structure behavioral responses using the STAR method (Situation -> Task -> Action -> Measurable Result).")
-        elif any(k in topic_lower for k in ['tech', 'viva', 'defense', 'project', 'architecture', 'coding']):
-            strengths.append("Focused technical communication directed at project implementation.")
-            improvements.append("Lead with high-level system architecture trade-offs before diving into code, and quantify database/API performance bottlenecks.")
-        elif any(k in topic_lower for k in ['gd', 'discussion', 'debate', 'panel']):
-            strengths.append("Assertive vocal energy ready for collaborative group discussion turn-taking.")
-            improvements.append("Use diplomatic transition hooks ('Building upon that perspective...', 'To present an alternative empirical view...') before presenting counter-arguments.")
-        elif any(k in topic_lower for k in ['pitch', 'startup', 'investor', 'demo']):
-            strengths.append("Engaging forward energy suitable for executive elevator pitches.")
-            improvements.append("Hook the listener within the first 15 seconds by articulating the core customer pain point, followed by concrete traction numbers and a clear CTA.")
-        else:
-            strengths.append("Clear vocal delivery and engagement throughout the session.")
-            improvements.append("Structure core arguments using the Rule of Three (Point 1 -> Point 2 -> Point 3) and close with a definitive summary.")
-        
         # Update session - use live transcript if available, otherwise use transcribed audio
         final_transcript = session_transcript if session_transcript else (transcript if transcript else None)
         
@@ -670,7 +687,9 @@ async def complete_session(
         
         result = {
             "session": updated_session,
-            "transcriptionError": transcription_error
+            "transcriptionError": transcription_error,
+            "aiSummary": ai_summary,
+            "progressInsights": progress_insights
         }
         print(f'📤 Returning result: confidence={confidence_score}, eye_contact={eye_contact_percentage}%, posture={posture_score}%')
         return result
@@ -720,7 +739,8 @@ async def live_feedback(metrics: LiveFeedbackRequest):
             duration=metrics.duration,
             transcript=metrics.transcript or "",
             role=topic,
-            context=context
+            context=context,
+            language=metrics.language or "en-IN"
         )
 
         return {

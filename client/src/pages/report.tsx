@@ -1591,6 +1591,142 @@ function SessionFeedbackCard({ sessionId, onFeedbackSubmitted }: { sessionId: st
   );
 }
 
+function PersonalizedProgressCard({ session, allUserSessions }: { session: any; allUserSessions: any[] }) {
+  const user = getCurrentUser();
+  const candidateName = session?.progressInsights?.candidateName || user?.name || 'Candidate';
+
+  const historyStats = useMemo(() => {
+    const currentUserId = sessionStorage.getItem('userId') || localStorage.getItem('userId');
+    const userKey = currentUserId ? `miral_completed_sessions_${currentUserId}` : 'miral_completed_sessions_guest';
+    const map = new Map<string, any>();
+
+    if (Array.isArray(allUserSessions)) {
+      allUserSessions.forEach((s: any) => {
+        if (s && s.id && getDuration(s) > 0 && (!currentUserId || !s.userId || s.userId === currentUserId)) {
+          map.set(s.id, s);
+        }
+      });
+    }
+    try {
+      const stored = localStorage.getItem(userKey);
+      const parsed = stored ? JSON.parse(stored) : [];
+      if (Array.isArray(parsed)) {
+        parsed.forEach((s: any) => {
+          if (s && s.id && getDuration(s) > 0) map.set(s.id, s);
+        });
+      }
+    } catch {}
+
+    const allList = Array.from(map.values()).sort(
+      (a, b) => new Date(b.createdAt || b.created_at || 0).getTime() - new Date(a.createdAt || a.created_at || 0).getTime()
+    );
+    const others = allList.filter((s) => s.id !== session?.id);
+    const prev = others[0];
+    const confNow = getConfidence(session);
+    const eyeNow = getEyeContact(session);
+    const confDelta = session?.progressInsights?.confidenceDelta ?? (prev ? confNow - getConfidence(prev) : null);
+    const eyeDelta = session?.progressInsights?.eyeContactDelta ?? (prev ? eyeNow - getEyeContact(prev) : null);
+    const avgConf = allList.length > 0
+      ? Math.round(allList.reduce((acc, s) => acc + getConfidence(s), 0) / allList.length)
+      : confNow;
+
+    return {
+      totalSessions: Math.max(allList.length, session?.progressInsights?.totalSessions || 1),
+      confDelta,
+      eyeDelta,
+      avgConf,
+    };
+  }, [allUserSessions, session]);
+
+  const strengths: string[] = Array.isArray(session?.strengths) && session.strengths.length > 0
+    ? session.strengths
+    : ["Maintained steady composure throughout the session."];
+  const improvements: string[] = Array.isArray(session?.improvements) && session.improvements.length > 0
+    ? session.improvements
+    : ["Continue practicing to refine pacing and camera gaze."];
+
+  const aiSummary = session?.aiSummary || session?.progressInsights?.aiSummary || (
+    historyStats.confDelta !== null
+      ? `${candidateName}, across ${historyStats.totalSessions} sessions your average confidence is ${historyStats.avgConf}% (${historyStats.confDelta >= 0 ? '+' : ''}${historyStats.confDelta}% vs last attempt).`
+      : `${candidateName}, great start! Complete 2 more sessions to unlock full trend comparison and your milestone certificate.`
+  );
+
+  return (
+    <Card className="border border-primary/30 bg-gradient-to-br from-primary/[0.04] via-card to-card shadow-xs">
+      <CardHeader className="pb-3 border-b border-border/40">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <TrendingUp className="h-4 w-4 text-primary" />
+            <div>
+              <CardTitle className="text-sm font-bold text-foreground">
+                Personalized AI Progress Card — {candidateName}
+              </CardTitle>
+              <span className="text-[11px] text-muted-foreground block">
+                Calibrated from your profile & {historyStats.totalSessions} practice session{historyStats.totalSessions > 1 ? 's' : ''}
+              </span>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge variant="secondary" className="text-[10px] font-semibold">
+              Session #{historyStats.totalSessions}
+            </Badge>
+            <Badge variant="outline" className="text-[10px] font-semibold border-primary/30 text-primary">
+              Personal Avg: {historyStats.avgConf}%
+            </Badge>
+            {historyStats.confDelta !== null && (
+              <Badge
+                variant="outline"
+                className={`text-[10px] font-bold ${
+                  historyStats.confDelta >= 0
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                    : 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                }`}
+              >
+                {historyStats.confDelta >= 0 ? `+${historyStats.confDelta}%` : `${historyStats.confDelta}%`} vs last
+              </Badge>
+            )}
+          </div>
+        </div>
+      </CardHeader>
+      <CardContent className="p-4 sm:p-5 space-y-4">
+        <div className="p-3 rounded-lg bg-primary/5 border border-primary/20 text-xs text-foreground leading-relaxed font-medium">
+          {aiSummary}
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="p-3.5 rounded-lg bg-emerald-500/[0.04] border border-emerald-500/20 space-y-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-600 dark:text-emerald-400">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              <span>Personalized Strengths</span>
+            </div>
+            <ul className="space-y-1.5 text-xs text-foreground/90">
+              {strengths.slice(0, 3).map((s, idx) => (
+                <li key={idx} className="flex items-start gap-1.5 leading-relaxed">
+                  <span className="text-emerald-500 font-bold">•</span>
+                  <span>{s}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className="p-3.5 rounded-lg bg-amber-500/[0.04] border border-amber-500/20 space-y-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-amber-600 dark:text-amber-400">
+              <AlertCircle className="h-3.5 w-3.5" />
+              <span>Priority Focus Areas</span>
+            </div>
+            <ul className="space-y-1.5 text-xs text-foreground/90">
+              {improvements.slice(0, 3).map((imp, idx) => (
+                <li key={idx} className="flex items-start gap-1.5 leading-relaxed">
+                  <span className="text-amber-500 font-bold">•</span>
+                  <span>{imp}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 function ReportView() {
   const [, params] = useRoute('/report/:id');
   const [, setLocation] = useLocation();
@@ -2194,6 +2330,7 @@ function ReportView() {
 
         {/* Structured Diagnostics, Tactical Playbook, Executive Speech Restructuring, Tailored Learning, and Feedback */}
         <div className="space-y-6 print:hidden">
+          <PersonalizedProgressCard session={activeSession} allUserSessions={allUserSessions || []} />
           <ExecutiveCompetencyRubric session={activeSession} />
           <AICoachSection session={activeSession} transcriptAnalysis={transcriptAnalysis} />
           <ExecutiveSpeechPolisherSection transcript={activeSession.transcript || ''} topic={activeSession.topic} />

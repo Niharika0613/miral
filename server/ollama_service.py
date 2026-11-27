@@ -25,7 +25,7 @@ except ImportError:
 
 
 COACH_PROMPT_TEMPLATE = """You are the Lead Executive Speech & Communication Coach for VaniDarpan (Universal AI Communication & Placement Intelligence Platform).
-Analyze this live practice session telemetry and provide authoritative, precise, non-generic feedback.
+Analyze this practice session telemetry and provide authoritative, personalized, non-generic feedback.
 
 SESSION TELEMETRY:
 - Eye Contact / Camera Fixation: {eye_contact:.1f}%
@@ -34,23 +34,44 @@ SESSION TELEMETRY:
 - Filler Word Count: {fillers}
 - Duration: {duration_formatted}
 - Scenario Context / Target Role: {role}
-{context_section}
+- Language Mode: {language}
+{profile_section}{context_section}
 TRANSCRIPT SEGMENT:
 {transcript_preview}
 
 CRITICAL RULES:
 1. NEVER give generic advice like "practice with a mirror", "record yourself", or "keep it up".
-2. Provide concrete, technical, and rhetorical guidance tailored to {role}.
-3. Point out specific cadence, gaze, or verbal mannerisms based on the numbers provided.
-4. Output strict JSON with NO markdown code fences, matching this schema:
+2. Personalize feedback to the candidate's name and practice history if provided (e.g., highlight improvements or dips compared to previous sessions).
+3. If Language Mode is "hi-IN" (Hindi), analyze the Hindi/Hinglish speech naturally and write clear, encouraging coaching feedback in simple Hinglish/Hindi-friendly phrasing.
+4. Reference actual phrases or patterns from the TRANSCRIPT SEGMENT when available.
+5. Output strict JSON with NO markdown code fences, matching this schema:
 {{
-  "summary": "1-2 sentence executive synthesis of performance",
-  "strengths": ["2 specific things done exceptionally well based on telemetry"],
-  "improvements": ["2 high-leverage micro-actions to implement immediately"],
+  "summary": "1-2 sentence personalized executive synthesis of performance & progress",
+  "strengths": ["2-3 specific things done well based on telemetry, history, and transcript"],
+  "improvements": ["2-3 high-leverage micro-actions to implement immediately"],
   "confidence_score": 85,
   "role_specific_tips": ["2 expert techniques for {role}"]
 }}
 """
+
+
+def _build_profile_section(user_profile: Optional[Dict[str, Any]]) -> str:
+    if not user_profile:
+        return ""
+    lines = ["\nCANDIDATE PROFILE & PRACTICE HISTORY:"]
+    if user_profile.get("name"):
+        lines.append(f"- Candidate Name: {user_profile['name']}")
+    total = user_profile.get("total_sessions", 0)
+    lines.append(f"- Past Completed Sessions: {total}")
+    if total > 0:
+        lines.append(f"- Historical Avg Confidence: {user_profile.get('avg_confidence', 0):.1f}%")
+        lines.append(f"- Historical Avg Eye Contact: {user_profile.get('avg_eye_contact', 0):.1f}%")
+        lines.append(f"- Historical Avg Pace: {user_profile.get('avg_wpm', 0):.1f} WPM")
+        if user_profile.get("confidence_delta") is not None:
+            lines.append(f"- Confidence Change vs Last Session: {user_profile['confidence_delta']:+.1f}%")
+        if user_profile.get("eye_delta") is not None:
+            lines.append(f"- Eye Contact Change vs Last Session: {user_profile['eye_delta']:+.1f}%")
+    return "\n".join(lines) + "\n"
 
 
 async def generate_feedback(
@@ -61,7 +82,9 @@ async def generate_feedback(
     duration: int,
     transcript: str = "",
     role: str = "general",
-    context: str = ""
+    context: str = "",
+    user_profile: Optional[Dict[str, Any]] = None,
+    language: str = "en-IN"
 ) -> Dict[str, Any]:
     """
     Generate comprehensive executive communication feedback using multi-tier AI routing:
@@ -79,21 +102,21 @@ async def generate_feedback(
 
     if gemini_key:
         result = await _try_gemini(
-            gemini_key, eye_contact_pct, posture_score, wpm, filler_count, duration, clean_transcript, clean_role, context
+            gemini_key, eye_contact_pct, posture_score, wpm, filler_count, duration, clean_transcript, clean_role, context, user_profile, language
         )
         if result:
             return result
 
     if groq_key:
         result = await _try_groq(
-            groq_key, eye_contact_pct, posture_score, wpm, filler_count, duration, clean_transcript, clean_role, context
+            groq_key, eye_contact_pct, posture_score, wpm, filler_count, duration, clean_transcript, clean_role, context, user_profile, language
         )
         if result:
             return result
 
     if openai_key:
         result = await _try_openai(
-            openai_key, eye_contact_pct, posture_score, wpm, filler_count, duration, clean_transcript, clean_role, context
+            openai_key, eye_contact_pct, posture_score, wpm, filler_count, duration, clean_transcript, clean_role, context, user_profile, language
         )
         if result:
             return result
@@ -101,7 +124,7 @@ async def generate_feedback(
     # ── Tier 2: Local Ollama ────────────────────────────────────────────
     if OLLAMA_AVAILABLE:
         result = await _try_ollama(
-            eye_contact_pct, posture_score, wpm, filler_count, duration, clean_transcript, clean_role, context
+            eye_contact_pct, posture_score, wpm, filler_count, duration, clean_transcript, clean_role, context, user_profile, language
         )
         if result:
             return result
@@ -115,7 +138,9 @@ async def generate_feedback(
         duration=duration,
         transcript=clean_transcript,
         role=clean_role,
-        context=context
+        context=context,
+        user_profile=user_profile,
+        language=language
     )
 
 
@@ -128,7 +153,9 @@ async def _try_gemini(
     duration: int,
     transcript: str,
     role: str,
-    context: str
+    context: str,
+    user_profile: Optional[Dict[str, Any]] = None,
+    language: str = "en-IN"
 ) -> Optional[Dict[str, Any]]:
     """Google Gemini 1.5/2.0 Flash Integration"""
     try:
@@ -141,6 +168,8 @@ async def _try_gemini(
             fillers=fillers,
             duration_formatted=f"{duration}s ({duration//60}m {duration%60}s)",
             role=role,
+            language=language or "en-IN",
+            profile_section=_build_profile_section(user_profile),
             context_section=context_sec,
             transcript_preview=transcript[:2000] if transcript else "(No spoken words recorded yet)"
         )
@@ -171,7 +200,9 @@ async def _try_groq(
     duration: int,
     transcript: str,
     role: str,
-    context: str
+    context: str,
+    user_profile: Optional[Dict[str, Any]] = None,
+    language: str = "en-IN"
 ) -> Optional[Dict[str, Any]]:
     """Groq Llama-3.1 High-Speed Inference"""
     try:
@@ -185,6 +216,8 @@ async def _try_groq(
             fillers=fillers,
             duration_formatted=f"{duration}s ({duration//60}m {duration%60}s)",
             role=role,
+            language=language or "en-IN",
+            profile_section=_build_profile_section(user_profile),
             context_section=context_sec,
             transcript_preview=transcript[:2000] if transcript else "(No spoken words recorded yet)"
         )
@@ -217,7 +250,9 @@ async def _try_openai(
     duration: int,
     transcript: str,
     role: str,
-    context: str
+    context: str,
+    user_profile: Optional[Dict[str, Any]] = None,
+    language: str = "en-IN"
 ) -> Optional[Dict[str, Any]]:
     """OpenAI GPT-4o-mini Integration"""
     try:
@@ -231,6 +266,8 @@ async def _try_openai(
             fillers=fillers,
             duration_formatted=f"{duration}s ({duration//60}m {duration%60}s)",
             role=role,
+            language=language or "en-IN",
+            profile_section=_build_profile_section(user_profile),
             context_section=context_sec,
             transcript_preview=transcript[:2000] if transcript else "(No spoken words recorded yet)"
         )
@@ -262,7 +299,9 @@ async def _try_ollama(
     duration: int,
     transcript: str,
     role: str,
-    context: str
+    context: str,
+    user_profile: Optional[Dict[str, Any]] = None,
+    language: str = "en-IN"
 ) -> Optional[Dict[str, Any]]:
     """Local Ollama Inference with Fast Timeout"""
     try:
@@ -274,6 +313,8 @@ async def _try_ollama(
             fillers=fillers,
             duration_formatted=f"{duration}s ({duration//60}m {duration%60}s)",
             role=role,
+            language=language or "en-IN",
+            profile_section=_build_profile_section(user_profile),
             context_section=context_sec,
             transcript_preview=transcript[:1500] if transcript else "(No spoken words recorded yet)"
         )
@@ -330,7 +371,9 @@ def generate_intelligent_feedback(
     duration: int = 0,
     transcript: str = "",
     role: str = "general",
-    context: str = ""
+    context: str = "",
+    user_profile: Optional[Dict[str, Any]] = None,
+    language: str = "en-IN"
 ) -> Dict[str, Any]:
     """
     VaniDarpan Autonomous Executive Speech Engine (VASE)
@@ -446,13 +489,41 @@ def generate_intelligent_feedback(
     )
     composite_score = max(35, min(98, composite_score))
 
+    # User profile & historical trajectory personalization
+    candidate_name = (user_profile or {}).get("name")
+    past_count = (user_profile or {}).get("total_sessions", 0)
+    conf_delta = (user_profile or {}).get("confidence_delta")
+    eye_delta = (user_profile or {}).get("eye_delta")
+    name_prefix = f"{candidate_name}, " if candidate_name else ""
+
+    if past_count > 0 and conf_delta is not None:
+        if conf_delta >= 4:
+            strengths.insert(0, f"Strong upward trajectory: your overall confidence rose by +{conf_delta:.0f}% compared to your previous session (Session #{past_count + 1}).")
+        elif conf_delta <= -5:
+            improvements.insert(0, f"Confidence dipped {abs(conf_delta):.0f}% vs your last session — slow down your opening 15 seconds and anchor your gaze.")
+    if past_count > 0 and eye_delta is not None and eye_delta >= 5:
+        strengths.append(f"Noticeable gaze improvement (+{eye_delta:.0f}% eye contact vs your last session).")
+
+    if language == "hi-IN":
+        if composite_score >= 75:
+            strengths.append("हिन्दी/Hinglish delivery में आत्मविश्वास और स्पष्टता बहुत अच्छी रही।")
+        else:
+            improvements.append("हिन्दी में बोलते समय बीच-बीच में 1 सेकंड का शांत विराम (pause) लें ताकि 'मतलब/अच्छा' जैसे filler शब्द कम हों।")
+
     # Executive summary
+    trend_note = ""
+    if past_count > 0 and conf_delta is not None:
+        if conf_delta > 0:
+            trend_note = f" (+{conf_delta:.0f}% vs your last session across {past_count + 1} sessions)."
+        elif conf_delta < 0:
+            trend_note = f" ({conf_delta:.0f}% vs your last session; keep steady across {past_count + 1} sessions)."
+
     if composite_score >= 82:
-        summary = f"High-caliber performance with commanding {eye_contact_pct:.0f}% gaze stability and crisp {wpm:.0f} WPM cadence. Positioned in the top collegiate tier."
+        summary = f"{name_prefix}high-caliber performance with commanding {eye_contact_pct:.0f}% gaze stability and crisp {wpm:.0f} WPM cadence{trend_note}"
     elif composite_score >= 68:
-        summary = f"Solid professional foundation with dependable posture ({posture_score:.0f}%). Addressing pacing nuances and gaze consistency will elevate this to executive readiness."
+        summary = f"{name_prefix}solid foundation with dependable posture ({posture_score:.0f}%) and {eye_contact_pct:.0f}% gaze{trend_note} Refine pacing to reach top tier."
     else:
-        summary = f"Good foundational session. Prioritize anchoring your camera gaze and replacing filler words with deliberate pauses to build authoritative presence."
+        summary = f"{name_prefix}good foundational session{trend_note} Prioritize anchoring your camera gaze and replacing filler words with deliberate pauses."
 
     return {
         "summary": summary,

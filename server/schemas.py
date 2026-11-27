@@ -93,6 +93,8 @@ class SessionResponse(BaseModel):
 class SessionCompleteResponse(BaseModel):
     session: SessionResponse
     transcriptionError: Optional[str] = None
+    aiSummary: Optional[str] = None
+    progressInsights: Optional[Dict[str, Any]] = None
 
 class LiveFeedbackRequest(BaseModel):
     eyeContactPercentage: float
@@ -105,6 +107,8 @@ class LiveFeedbackRequest(BaseModel):
     facePosition: Optional[str] = None
     headTilt: Optional[str] = None
     isInFrame: Optional[bool] = True
+    language: Optional[str] = "en-IN"
+    userId: Optional[str] = None
 
 class LiveFeedbackResponse(BaseModel):
     summary: str

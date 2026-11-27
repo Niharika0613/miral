@@ -19,7 +19,7 @@ from audio_utils import (
     calculate_words_per_minute,
     generate_confidence_score,
 )
-from ollama_service import generate_feedback
+from ollama_service import generate_feedback, polish_speech_with_ai
 from schemas import (
     UserSignup,
     UserLogin,
@@ -36,6 +36,7 @@ from schemas import (
     SessionCompleteResponse,
     LiveFeedbackRequest,
     LiveFeedbackResponse,
+    SpeechPolishRequest,
 )
 
 router = APIRouter()
@@ -510,74 +511,66 @@ async def complete_session(
         words_per_minute = wordsPerMinute  # Use provided WPM
         transcription_error = None
         
-        # Process audio if provided
+        # Process audio if provided (Groq Whisper / Gemini Audio verbatim transcription preserving um/uh)
+        audio_transcript = ''
         if audio:
-            # Create uploads directory
             upload_dir = "server-fastapi/uploads"
             os.makedirs(upload_dir, exist_ok=True)
-            
-            # Save uploaded file
-            uploaded_file_path = os.path.join(upload_dir, audio.filename)
-            
+            uploaded_file_path = os.path.join(upload_dir, f"{session_id}_{audio.filename or 'audio.webm'}")
             async with aiofiles.open(uploaded_file_path, 'wb') as f:
                 content = await audio.read()
                 await f.write(content)
-            
-            # Always attempt local transcription (Vosk); handle any errors gracefully
             try:
-                # Transcribe audio
-                transcript = await transcribe_audio(uploaded_file_path)
-                
-                # Analyze transcript
-                filler_words = detect_filler_words(transcript)
-                filler_words_count = sum(fw['count'] for fw in filler_words)
-                words_per_minute = calculate_words_per_minute(transcript, duration)
-            
+                if os.path.exists(uploaded_file_path) and os.path.getsize(uploaded_file_path) > 1200:
+                    audio_transcript = await transcribe_audio(uploaded_file_path, language=language or "en-IN")
             except Exception as e:
                 transcription_error = str(e)
                 print(f'Error transcribing audio: {e}')
-                # Use live transcript as fallback
-                if session_transcript:
-                    transcript = session_transcript
-            
-            # Clean up uploaded file
-            if os.path.exists(uploaded_file_path):
-                os.remove(uploaded_file_path)
-                uploaded_file_path = None
-        
-        # Use provided averages (already calculated in frontend)
+            finally:
+                if uploaded_file_path and os.path.exists(uploaded_file_path):
+                    os.remove(uploaded_file_path)
+                    uploaded_file_path = None
+
         eye_contact_percentage = eyeContactPercentage
         posture_score = postureScore
-        
-        # Always prefer live transcript over audio transcription
-        if session_transcript:
+
+        live_words = len((session_transcript or "").split())
+        audio_words = len((audio_transcript or "").split())
+
+        # Prefer verbatim audio transcript (Whisper/Gemini keeps um/uh that Chrome strips) when complete
+        if audio_transcript and (live_words == 0 or audio_words >= live_words * 0.85):
+            transcript = audio_transcript
+        elif session_transcript:
             transcript = session_transcript
-            if transcript:
-                filler_words = detect_filler_words(transcript)
-                filler_words_count = sum(fw['count'] for fw in filler_words)
-                # Keep active-speaking WPM measured during speech intervals; only fallback to total duration if missing
-                if not words_per_minute or words_per_minute <= 0:
-                    words_per_minute = calculate_words_per_minute(transcript, duration)
-        
-        # Ensure we have valid values
+        else:
+            transcript = audio_transcript or ""
+
+        # Combine filler detection across frontend acoustic/lexical + live transcript + verbatim audio transcript
+        live_fillers_sum = sum(fw['count'] for fw in detect_filler_words(session_transcript)) if session_transcript else 0
+        audio_fillers_sum = sum(fw['count'] for fw in detect_filler_words(audio_transcript)) if audio_transcript else 0
+        filler_words_count = max(int(fillerWordsCount or 0), live_fillers_sum, audio_fillers_sum)
+
+        final_word_count = len((transcript or "").split())
+        if final_word_count > 0 and (not words_per_minute or words_per_minute <= 0):
+            words_per_minute = calculate_words_per_minute(transcript, int(duration))
+        elif final_word_count == 0:
+            words_per_minute = 0
+
         eye_contact_percentage = max(0, min(100, eye_contact_percentage))
         posture_score = max(0, min(100, posture_score))
         words_per_minute = max(0, words_per_minute)
-        
-        print(f'📊 Final metrics for session {session_id}:')
-        print(f'  Duration: {duration}s')
-        print(f'  Eye Contact: {eye_contact_percentage}%')
-        print(f'  Posture: {posture_score}%')
-        print(f'  WPM: {words_per_minute}')
-        print(f'  Fillers: {filler_words_count}')
-        print(f'  Transcript length: {len(transcript)} chars')
-        
-        # Base confidence score using rule-based metrics
+
+        print(f'📊 Final real metrics for session {session_id}:')
+        print(f'  Duration: {duration}s | Words: {final_word_count} | Eye: {eye_contact_percentage}% | Posture: {posture_score}% | WPM: {words_per_minute} | Fillers: {filler_words_count}')
+
+        # Honest multi-modal confidence score (never inflates silence)
         confidence_score = generate_confidence_score(
             eye_contact_percentage,
             words_per_minute,
             filler_words_count,
-            duration
+            int(duration),
+            posture_score=posture_score,
+            word_count=final_word_count,
         )
 
         # === Personalized User-Profile & History-Aware AI Coaching Feedback ===
@@ -650,7 +643,7 @@ async def complete_session(
         progress_insights["roleSpecificTips"] = ai_result.get("role_specific_tips") or []
 
         # Update session - use live transcript if available, otherwise use transcribed audio
-        final_transcript = session_transcript if session_transcript else (transcript if transcript else None)
+        final_transcript = transcript if transcript else None
         
         update_data = {
             'duration': int(duration),
@@ -755,6 +748,21 @@ async def live_feedback(metrics: LiveFeedbackRequest):
     except Exception as e:
         print(f"Error generating live feedback: {e}")
         raise HTTPException(status_code=500, detail="Unable to generate live feedback. Please try again.")
+
+
+@router.post("/api/sessions/polish", response_model=dict)
+async def polish_session_speech(req: SpeechPolishRequest):
+    """Rewrite actual spoken transcript into a polished version without fabricating facts."""
+    try:
+        return await polish_speech_with_ai(
+            transcript=req.transcript,
+            topic=req.topic or "General Practice Session",
+            user_name=req.userName,
+            language=req.language or "en-IN",
+        )
+    except Exception as e:
+        print(f"Error polishing speech: {e}")
+        return {"polished_version": req.transcript, "key_upgrades": [], "detected_phrases": []}
 
 
 # ==============================================================================

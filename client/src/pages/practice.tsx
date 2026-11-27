@@ -43,7 +43,7 @@ export default function Practice() {
   const userPlan = getUserPlan();
   const dailyUsage = getDailyAnalysisUsage();
   const { videoRef, isReady, error: webcamError } = useWebcam();
-  const { isRecording, startRecording, stopRecording } = useAudioRecorder();
+  const { isRecording, micLevel, startRecording, stopRecording } = useAudioRecorder();
   
   const [topic, setTopic] = useState(() => {
     const params = new URLSearchParams(window.location.search);
@@ -111,12 +111,12 @@ export default function Practice() {
 
   // Live Vision & Speech Data
   const [eyeContactData, setEyeContactData] = useState<{ timestamp: number; hasEyeContact: boolean }[]>([]);
-  const [currentEyeContact, setCurrentEyeContact] = useState(true);
-  const [liveEyeScore, setLiveEyeScore] = useState(88);
+  const [currentEyeContact, setCurrentEyeContact] = useState(false);
+  const [liveEyeScore, setLiveEyeScore] = useState(0);
   const [isSaving, setIsSaving] = useState(false);
   const [sessionStartTime, setSessionStartTime] = useState<number>(0);
-  const [postureScore, setPostureScore] = useState(88);
-  const [currentPosture, setCurrentPosture] = useState('good');
+  const [postureScore, setPostureScore] = useState(0);
+  const [currentPosture, setCurrentPosture] = useState('unknown');
   const [postureData, setPostureData] = useState<{ timestamp: number; posture: string; confidence: number }[]>([]);
   const [facePosition, setFacePosition] = useState<'center' | 'left' | 'right' | 'too-close' | 'too-far'>('center');
   const [headTilt, setHeadTilt] = useState<'straight' | 'left' | 'right' | 'up' | 'down'>('straight');
@@ -141,23 +141,33 @@ export default function Practice() {
     }
   }, [liveTranscript]);
 
-  // Bilingual (English + Hindi) accurate filler counter
+  const acousticHesitationsRef = useRef(0);
+  const transcriptWordCountRef = useRef(0);
+  const lastHesitationMarkRef = useRef(0);
+
+  // Bilingual (English + Hindi) accurate filler counter (excludes idiomatic "would/looks/feel like")
   const countFillersAccurate = useCallback((text: string): number => {
     if (!text) return 0;
+    const cleanedForLike = text.replace(
+      /\b(would|could|should|will|looks|look|looked|seems|seem|feel|feels|felt|something|anything|nothing|just)\s+like\b/gi,
+      '__VERB_LIKE__'
+    );
     const fillerRules = [
-      /\b(um+|uh+|uhm+|er+|ah+|ahm+|hmm+|huh+)\b/gi,
-      /\b(you know|i mean|kind of|kinda|sort of|at the end of the day|to be honest|you see)\b/gi,
+      /\b(um+|uh+|uhm+|er+|erm+|ah+|ahm+|hmm+|huh+)\b/gi,
+      /\b(you know|i mean|kind of|kinda|sort of|sorta|at the end of the day|to be honest|you see)\b/gi,
       /\b(basically|actually|literally|essentially|practically)\b/gi,
       /\b(matlab|yaani|aur kya|and all that|something like that|hai na|woh kya hai|samjhe|theek hai|achha|dekho|suniye|arey)\b/gi,
       /\b(so yeah|anyway|anyways)\b/gi,
       /\b([a-zA-Z]{2,})\s+\1\b/gi,
       /\bbecause\s+(good morning|my name|hello|hi)\b/gi,
-      /\b(like)\b/gi,
-      /(?:^|\s)(मतलब|यानी|अच्छा|देखो|सुनिए|है ना|ठीक है|हूँ|उम)(?=\s|$)/g
+      /\blike\b/gi,
+      /(?:^|[.,!?]\s*|\s+)(so|well)(?=\s*,|\s*\.\.\.|\s+\1\b)/gi,
+      /(?:^|\s)(मतलब|यानी|अच्छा|देखो|सुनिए|है ना|ठीक है|हूँ|उम|अरे)(?=$|\s|[।,.?!])/g
     ];
     let count = 0;
     fillerRules.forEach(pattern => {
-      const matches = text.match(pattern);
+      const targetStr = pattern.source === '\\blike\\b' ? cleanedForLike : text;
+      const matches = targetStr.match(pattern);
       if (matches) count += matches.length;
     });
     return count;
@@ -240,7 +250,8 @@ export default function Practice() {
               setEstimatedWPM(135);
             }
 
-            setFillerWordsCount(countFillersAccurate(combined));
+            transcriptWordCountRef.current = words.length;
+            setFillerWordsCount(countFillersAccurate(combined) + acousticHesitationsRef.current);
           }
         };
 
@@ -543,6 +554,8 @@ export default function Practice() {
       persistedTranscriptRef.current = '';
       activeSessionTextRef.current = '';
       speechIntervalsRef.current = [];
+      acousticHesitationsRef.current = 0;
+      transcriptWordCountRef.current = 0;
 
       const startTime = Date.now();
       sessionStartTimeRef.current = startTime;
@@ -552,7 +565,22 @@ export default function Practice() {
       sessionIdRef.current = newSessionId;
       setSessionId(newSessionId);
 
-      await startRecording();
+      await startRecording(() => {
+        if (!isRecordingRef.current) return;
+        const now = Date.now();
+        if (now - lastHesitationMarkRef.current < 1600) return;
+        const baselineWords = transcriptWordCountRef.current;
+        // Wait 1.1s to verify Chrome STT dropped a vocal hesitation ("um"/"uh") rather than recognizing real words
+        setTimeout(() => {
+          if (!isRecordingRef.current) return;
+          if (transcriptWordCountRef.current <= baselineWords && transcriptWordCountRef.current >= 1) {
+            lastHesitationMarkRef.current = Date.now();
+            acousticHesitationsRef.current += 1;
+            const latest = [persistedTranscriptRef.current, activeSessionTextRef.current].filter(Boolean).join(' ').trim();
+            setFillerWordsCount(countFillersAccurate(latest) + acousticHesitationsRef.current);
+          }
+        }, 1100);
+      });
       const userId = sessionStorage.getItem('userId') || localStorage.getItem('userId');
       
       fetch('/api/sessions', {
@@ -592,6 +620,8 @@ export default function Practice() {
       setEstimatedWPM(0);
       setLiveCoachFeedback(null);
       speechIntervalsRef.current = [];
+      acousticHesitationsRef.current = 0;
+      transcriptWordCountRef.current = 0;
 
       toast({
         title: "Session Reset",
@@ -611,13 +641,13 @@ export default function Practice() {
       const actualDuration = Math.max(duration, sessionStartTimeRef.current > 0 ? Math.round((Date.now() - sessionStartTimeRef.current) / 1000) : (sessionStartTime > 0 ? Math.round((Date.now() - sessionStartTime) / 1000) : 1));
 
       const rawEyeContact = eyeContactData.length > 0
-        ? Math.round(eyeContactData.reduce((sum, d: any) => sum + (d.gazeScore ?? (d.hasEyeContact ? 85 : 25)), 0) / eyeContactData.length)
-        : (liveEyeScore || (currentEyeContact ? 80 : 30));
+        ? Math.round(eyeContactData.reduce((sum, d: any) => sum + (d.gazeScore ?? (d.hasEyeContact ? 80 : 20)), 0) / eyeContactData.length)
+        : (isInFrame ? Math.round(liveEyeScore) : 0);
       const finalEyeContact = Math.max(0, Math.min(100, rawEyeContact));
 
       const rawPosture = postureData.length > 0
         ? Math.round(postureData.reduce((sum, p) => sum + p.confidence, 0) / postureData.length)
-        : Math.round(postureScore || 70);
+        : (isInFrame ? Math.round(postureScore) : 0);
       const finalPosture = Math.max(0, Math.min(100, rawPosture));
 
       let resolvedTranscript = (persistedTranscriptRef.current + ' ' + activeSessionTextRef.current).trim() || liveTranscript.trim();
@@ -655,34 +685,24 @@ export default function Practice() {
 
       const activeTopic = topic || 'General Practice Session';
       
-      // Re-scan resolved transcript with full filler rules to catch any late or missed disfluencies
-      let computedFillers = fillerWordsCount;
-      if (resolvedTranscript) {
-        const transcriptLower = resolvedTranscript.toLowerCase();
-        const postRules = [
-          /\b(um+|uh+|uhm+|er+|ah+|ahm+|hmm+|huh+)\b/gi,
-          /\b(you know|i mean|kind of|kinda|sort of|at the end of the day|to be honest|you see)\b/gi,
-          /\b(basically|actually|literally|essentially|practically)\b/gi,
-          /\b(matlab|yaani|aur kya|and all that|something like that|hai na)\b/gi,
-          /\b(so yeah|anyway|anyways)\b/gi,
-          /\b([a-zA-Z]{2,})\s+\1\b/gi,
-          /\bbecause\s+(good morning|my name|hello|hi)\b/gi,
-          /\b(like)\b/gi
-        ];
-        let found = 0;
-        postRules.forEach(pattern => {
-          const matches = transcriptLower.match(pattern);
-          if (matches) found += matches.length;
-        });
-        computedFillers = Math.max(fillerWordsCount, found);
-      }
-      const finalFillerCount = computedFillers;
+      // Unified bilingual filler count + acoustic hesitations dropped by browser STT
+      const lexicalFillers = countFillersAccurate(resolvedTranscript);
+      const finalFillerCount = Math.max(fillerWordsCount, lexicalFillers + acousticHesitationsRef.current);
 
-      const pacingFactor = finalWPM >= 120 && finalWPM <= 165 ? 100 : (finalWPM > 0 ? Math.max(20, 100 - Math.abs(finalWPM - 140) * 1.5) : 30);
-      const fillerPenalty = Math.min(25, finalFillerCount * 4);
-      const vocalScore = Math.max(10, Math.round(pacingFactor - fillerPenalty));
-      
-      const confidenceCalc = Math.min(100, Math.max(10, Math.round((finalEyeContact * 0.40) + (finalPosture * 0.35) + (vocalScore * 0.25))));
+      const visualComp = finalPosture > 0 ? (finalEyeContact * 0.55) + (finalPosture * 0.45) : finalEyeContact;
+      let confidenceCalc = 0;
+      if (wordsCount < 5 || finalWPM <= 0) {
+        const vocalSilentComp = wordsCount > 0 ? 15 : 0;
+        confidenceCalc = Math.max(5, Math.min(55, Math.round((visualComp * 0.55) + (vocalSilentComp * 0.45))));
+      } else {
+        const pacingSub = (finalWPM >= 125 && finalWPM <= 160)
+          ? 100
+          : (finalWPM < 125 ? Math.max(25, 100 - (125 - finalWPM) * 1.4) : Math.max(25, 100 - (finalWPM - 160) * 1.3));
+        const activeMins = Math.max(actualDuration / 60, 0.5);
+        const fillerSub = Math.max(10, 100 - (finalFillerCount / activeMins) * 15);
+        const vocalComp = (pacingSub * 0.55) + (fillerSub * 0.45);
+        confidenceCalc = Math.min(99, Math.max(10, Math.round((visualComp * 0.55) + (vocalComp * 0.45))));
+      }
 
       const userId = sessionStorage.getItem('userId') || localStorage.getItem('userId');
 
@@ -710,7 +730,9 @@ export default function Practice() {
         localImprovements.push(`Pacing was rapid (${finalWPM} WPM). Insert deliberate pauses between key points`);
       }
 
-      if (finalFillerCount === 0) {
+      if (wordsCount < 8 || finalWPM <= 0) {
+        localImprovements.push(`Only ${wordsCount} spoken word(s) detected — speak clearly into the mic for 15+ seconds for full speech analysis`);
+      } else if (finalFillerCount === 0 && wordsCount >= 12) {
         localStrengths.push("Disciplined articulation with zero filler crutches detected");
       } else if (finalFillerCount <= 2) {
         localStrengths.push(`Clean verbal delivery with minimal fillers (${finalFillerCount} noted)`);
@@ -959,9 +981,9 @@ export default function Practice() {
               Live Spoken Transcript
             </CardTitle>
             {isAudioStreaming ? (
-              <Badge variant="secondary" className="text-[10px] bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 py-0 gap-1 flex items-center">
+              <Badge variant="secondary" className="text-[10px] bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 py-0 gap-1.5 flex items-center">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-ping inline-block" />
-                <span>Listening Live</span>
+                <span>Listening ({micLevel > 8 ? 'Voice Active' : 'Mic Ready'})</span>
               </Badge>
             ) : (
               <Badge variant="outline" className="text-[10px] text-muted-foreground border-border/40 py-0">

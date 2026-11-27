@@ -411,17 +411,23 @@ def generate_intelligent_feedback(
     elif wpm > 165:
         improvements.append(f"High-velocity articulation ({wpm:.0f} WPM). Insert deliberate 1-second pauses before key arguments to ensure cognitive retention.")
 
-    # 4. Lexical Articulation & Verbal Crutches
-    filler_crutches = ['um', 'uh', 'like', 'basically', 'actually', 'you know', 'sort of', 'kind of']
-    detected_fillers = [f for f in filler_crutches if f in transcript_lower]
+    # 4. Lexical Articulation & Verbal Crutches (Zero-Bluff check)
+    from audio_utils import detect_filler_words
+    matched_fillers = detect_filler_words(transcript)
+    detected_fillers = [item["word"] for item in matched_fillers]
 
-    if filler_count == 0 and word_count >= 15:
-        strengths.append("Disciplined verbal articulation with zero filler crutches ('um', 'like', 'basically') detected.")
+    if word_count < 8 or wpm <= 0:
+        improvements.append(
+            f"Only {word_count} spoken word(s) captured — speak clearly closer to your mic for at least 15–20 seconds so articulation and fillers can be audited accurately."
+        )
+    elif filler_count == 0 and word_count >= 15:
+        strengths.append("Disciplined verbal articulation with zero filler crutches ('um', 'like', 'basically', 'matlab') detected.")
     elif filler_count <= 2:
-        strengths.append(f"Clean verbal flow with minimal filler friction ({filler_count} detected).")
+        sample = f" ('{detected_fillers[0]}')" if detected_fillers else ""
+        strengths.append(f"Clean verbal flow with only {filler_count} minor filler phrase(s){sample} detected.")
     else:
-        filler_sample = f" ('{detected_fillers[0]}')" if detected_fillers else ""
-        improvements.append(f"Replace reflexive hesitation sounds{filler_sample} ({filler_count} detected) with a poised, intentional silent pause.")
+        sample = f" ({', '.join(repr(x) for x in detected_fillers[:3])})" if detected_fillers else ""
+        improvements.append(f"Replace reflexive hesitation sounds{sample} ({filler_count} detected) with a poised, intentional silent pause.")
 
     # 5. Rhetorical Sophistication & Connectives
     connectives = ['furthermore', 'consequently', 'specifically', 'in contrast', 'therefore', 'for instance', 'crucially', 'in summary', 'moreover']
@@ -480,14 +486,16 @@ def generate_intelligent_feedback(
     if len(improvements) < 2:
         improvements.append("Incorporate intentional pauses before key takeaways to let the listener fully absorb your core message.")
 
-    # Multi-factor algorithmic confidence rating
-    composite_score = int(
-        (min(100, eye_contact_pct) * 0.35) +
-        (min(100, posture_score) * 0.30) +
-        (max(0, 100 - abs(145 - wpm) * 1.5) * 0.20) +
-        (max(0, 100 - filler_count * 12) * 0.15)
+    # Honest multi-factor score via audio_utils (prevents bluff inflation on silence)
+    from audio_utils import generate_confidence_score
+    composite_score = generate_confidence_score(
+        eye_contact_percentage=eye_contact_pct,
+        wpm=wpm,
+        filler_words_count=filler_count,
+        duration_seconds=max(1, duration),
+        posture_score=posture_score,
+        word_count=word_count,
     )
-    composite_score = max(35, min(98, composite_score))
 
     # User profile & historical trajectory personalization
     candidate_name = (user_profile or {}).get("name")
@@ -556,3 +564,178 @@ def generate_fallback_feedback(
         role=role,
         context=context
     )
+
+
+async def polish_speech_with_ai(
+    transcript: str,
+    topic: str = "General Practice Session",
+    user_name: Optional[str] = None,
+    language: str = "en-IN",
+) -> Dict[str, Any]:
+    """
+    Rewrites the user's ACTUAL transcript into a cleaner, confident executive version
+    without fabricating biographical facts, projects, or false claims.
+    """
+    clean_text = (transcript or "").strip()
+    if len(clean_text) < 8:
+        return {
+            "polished_version": "",
+            "key_upgrades": [],
+            "detected_phrases": [],
+        }
+
+    from audio_utils import detect_filler_words
+    actual_fillers = detect_filler_words(clean_text)
+
+    prompt = f"""You are an executive speech editor for VaniDarpan.
+Rewrite the candidate's ACTUAL spoken transcript below into a polished, confident, well-structured version suitable for: "{topic}" (Language: {language}).
+
+ACTUAL SPOKEN TRANSCRIPT:
+---
+{clean_text[:2500]}
+---
+
+STRICT GROUNDING RULES:
+1. NEVER invent projects, years of experience, degrees, company names, or facts the speaker did NOT say. Preserve their real meaning and facts only.
+2. Remove all filler words (um, uh, like, basically, actually, matlab, yaani, hai na), stutters, and repeated words.
+3. Fix run-on sentences and grammar cleanly. If the transcript is Hindi/Hinglish, keep it natural in that language/style.
+4. For "detected_phrases", ONLY include phrases or fillers that LITERALLY appear in the transcript above.
+5. Output strict JSON with NO markdown code fences:
+{{
+  "polished_version": "clean rewritten version of their real speech",
+  "key_upgrades": ["2-3 real edits made to their actual phrasing"],
+  "detected_phrases": [
+    {{"spoken": "exact phrase from transcript", "replacement": "concise alternative or silence", "reason": "brief explanation"}}
+  ]
+}}"""
+
+    gemini_key = os.getenv("GEMINI_API_KEY")
+    groq_key = os.getenv("GROQ_API_KEY")
+    openai_key = os.getenv("OPENAI_API_KEY")
+
+    async def _parse_polish(raw: str) -> Optional[Dict[str, Any]]:
+        if not raw:
+            return None
+        c = raw.strip()
+        if c.startswith("```json"):
+            c = c[7:]
+        elif c.startswith("```"):
+            c = c[3:]
+        if c.endswith("```"):
+            c = c[:-3]
+        try:
+            d = json.loads(c.strip())
+            if isinstance(d, dict) and d.get("polished_version"):
+                return {
+                    "polished_version": str(d["polished_version"]).strip(),
+                    "key_upgrades": [str(x) for x in d.get("key_upgrades", []) if x][:3],
+                    "detected_phrases": [
+                        {
+                            "spoken": str(p.get("spoken", "")),
+                            "replacement": str(p.get("replacement", "")),
+                            "reason": str(p.get("reason", "")),
+                        }
+                        for p in d.get("detected_phrases", [])
+                        if isinstance(p, dict) and p.get("spoken")
+                    ][:6],
+                }
+        except Exception:
+            pass
+        return None
+
+    if gemini_key:
+        try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={gemini_key}"
+            payload = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"temperature": 0.25, "response_mime_type": "application/json"},
+            }
+            async with httpx.AsyncClient(timeout=12.0) as client:
+                resp = await client.post(url, json=payload)
+                if resp.status_code == 200:
+                    txt = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                    parsed = await _parse_polish(txt)
+                    if parsed:
+                        return parsed
+        except Exception as e:
+            print(f"[POLISH] Gemini skipped: {e}")
+
+    if groq_key:
+        try:
+            async with httpx.AsyncClient(timeout=6.0) as client:
+                resp = await client.post(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"},
+                    json={
+                        "model": "llama-3.1-8b-instant",
+                        "messages": [
+                            {"role": "system", "content": "Output valid JSON only. Never fabricate facts."},
+                            {"role": "user", "content": prompt},
+                        ],
+                        "temperature": 0.25,
+                        "response_format": {"type": "json_object"},
+                    },
+                )
+                if resp.status_code == 200:
+                    parsed = await _parse_polish(resp.json()["choices"][0]["message"]["content"])
+                    if parsed:
+                        return parsed
+        except Exception as e:
+            print(f"[POLISH] Groq skipped: {e}")
+
+    if openai_key:
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.post(
+                    "https://api.openai.com/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {openai_key}", "Content-Type": "application/json"},
+                    json={
+                        "model": "gpt-4o-mini",
+                        "messages": [
+                            {"role": "system", "content": "Output valid JSON only. Never fabricate facts."},
+                            {"role": "user", "content": prompt},
+                        ],
+                        "temperature": 0.25,
+                        "response_format": {"type": "json_object"},
+                    },
+                )
+                if resp.status_code == 200:
+                    parsed = await _parse_polish(resp.json()["choices"][0]["message"]["content"])
+                    if parsed:
+                        return parsed
+        except Exception as e:
+            print(f"[POLISH] OpenAI skipped: {e}")
+
+    # Deterministic, honest cleanup fallback: edits ONLY what user actually said
+    edited = re.sub(
+        r'\b(um+|uh+|uhm+|er+|ah+|hmm+|huh+|you know|i mean|kind of|kinda|sort of|basically|actually|literally|matlab|yaani|hai na)\b',
+        '',
+        clean_text,
+        flags=re.IGNORECASE,
+    )
+    edited = re.sub(r'\b([a-zA-Z]{2,})\s+\1\b', r'\1', edited, flags=re.IGNORECASE)
+    edited = re.sub(r'\s+', ' ', edited).strip(" ,.")
+    if edited:
+        edited = edited[0].upper() + edited[1:] + ("." if edited[-1] not in ".?!" else "")
+
+    upgrades = []
+    if actual_fillers:
+        upgrades.append(
+            f"Removed {sum(f['count'] for f in actual_fillers)} filler/repetition occurrence(s) directly from your spoken sentences."
+        )
+    upgrades.append("Cleaned sentence boundaries and punctuation while keeping 100% of your original meaning.")
+
+    detected_list = [
+        {
+            "spoken": f"{item['word']} ({item['count']}x)",
+            "replacement": "1-second silent pause / direct phrasing",
+            "reason": "Actually spoken in your transcript; replacing crutches sharpens executive clarity.",
+        }
+        for item in actual_fillers[:6]
+    ]
+
+    return {
+        "polished_version": edited or clean_text,
+        "key_upgrades": upgrades,
+        "detected_phrases": detected_list,
+    }

@@ -122,14 +122,15 @@ export function detectFillersAndHesitations(transcript: string): {
   const lower = transcript.toLowerCase();
   const detectedMap = new Map<string, { count: number; type: 'filler' | 'repetition' | 'hesitation' }>();
 
-  // 1. Standard verbal filler crutches
+  // 1. Standard English + Hinglish filler crutches
   const standardFillers = [
-    'um', 'uh', 'uhm', 'er', 'ah', 'ahm', 'hmm', 'huh',
-    'you know', 'i mean', 'kind of', 'kinda', 'sort of',
-    'basically', 'actually', 'literally', 'essentially',
+    'um', 'uh', 'uhm', 'umm', 'uhh', 'er', 'erm', 'ah', 'ahm', 'hmm', 'huh',
+    'you know', 'i mean', 'kind of', 'kinda', 'sort of', 'sorta',
+    'basically', 'actually', 'literally', 'essentially', 'practically',
     'at the end of the day', 'you see', 'to be honest',
     'so yeah', 'and all that', 'something like that',
-    'matlab', 'yaani', 'aur kya', 'hai na'
+    'matlab', 'yaani', 'aur kya', 'hai na', 'achha', 'arey', 'samjhe', 'dekho', 'theek hai',
+    'anyway', 'anyways'
   ];
 
   standardFillers.forEach(filler => {
@@ -140,35 +141,38 @@ export function detectFillersAndHesitations(transcript: string): {
     }
   });
 
-  // 2. Casual fillers like "like", "so", "well" when repeated
-  const casualFillers = ['like', 'so', 'well'];
-  casualFillers.forEach(filler => {
-    const regex = new RegExp(`(^|[.,!?]\\s*|\\s+)${filler}(\\s+|,|\\.)`, 'gi');
-    const matches = lower.match(regex);
-    if (matches && matches.length >= 2) {
-      detectedMap.set(filler, { count: matches.length - 1, type: 'hesitation' });
+  // 2. Conversational "like" excluding valid idioms ("would like", "looks like", "feel like", etc.)
+  const cleanedLike = lower.replace(
+    /\b(would|could|should|will|looks|look|looked|seems|seem|feel|feels|felt|something|anything|nothing|just)\s+like\b/gi,
+    '__VERB_LIKE__'
+  );
+  const likeMatches = cleanedLike.match(/\blike\b/gi);
+  if (likeMatches && likeMatches.length > 0) {
+    detectedMap.set('like', { count: likeMatches.length, type: 'hesitation' });
+  }
+
+  // 3. Hesitant "so" / "well" before pauses or repeated
+  const soMatches = lower.match(/(?:^|[.,!?]\s*|\s+)(so|well)(?=\s*,|\s*\.\.\.|\s+\1\b)/gi);
+  if (soMatches && soMatches.length > 0) {
+    detectedMap.set('so/well pause', { count: soMatches.length, type: 'hesitation' });
+  }
+
+  // 4. Hindi Devanagari fillers
+  const hindiFillers = ['मतलब', 'यानी', 'अच्छा', 'देखो', 'सुनिए', 'ठीक है', 'हूँ', 'उम', 'अरे'];
+  hindiFillers.forEach(hf => {
+    const hMatches = transcript.match(new RegExp(`(?:^|\\s)${hf}(?=$|\\s|[।,.?!])`, 'g'));
+    if (hMatches && hMatches.length > 0) {
+      detectedMap.set(hf, { count: hMatches.length, type: 'filler' });
     }
   });
 
-  // 3. Stutter / Word Repetition disfluency: e.g. "hello hello", "I I", "and and", "we we"
-  const wordRepetitionRegex = /\b([a-zA-Z]{2,})\s+\1\b/gi;
+  // 5. Stutter / Word Repetition disfluency: e.g. "I I", "and and"
+  const wordRepetitionRegex = /\b([a-zA-Z]{2,}|i)\s+\1\b/gi;
   let repMatch: RegExpExecArray | null;
   while ((repMatch = wordRepetitionRegex.exec(lower)) !== null) {
     const repWord = `${repMatch[1]} ${repMatch[1]}`;
     const existing = detectedMap.get(repWord)?.count || 0;
     detectedMap.set(repWord, { count: existing + 1, type: 'repetition' });
-  }
-
-  // 4. Repeated greeting phrase: e.g. "good morning ... good morning"
-  if (lower.includes('good morning') && lower.split('good morning').length > 2) {
-    const existing = detectedMap.get('good morning (repeated)')?.count || 0;
-    detectedMap.set('good morning (repeated)', { count: existing + 1, type: 'repetition' });
-  }
-
-  // 5. Awkward mid-greeting pause connector: e.g. "because good morning"
-  if (/\bbecause\s+(good morning|my name|hello|hi)\b/i.test(lower)) {
-    const existing = detectedMap.get('pause "because"')?.count || 0;
-    detectedMap.set('pause "because"', { count: existing + 1, type: 'hesitation' });
   }
 
   let totalCount = 0;
@@ -328,8 +332,11 @@ function AICoachSection({ session, transcriptAnalysis: externalAnalysis }: AICoa
     const safeHighlights = Array.isArray(analysis?.highlightPhrases) ? analysis.highlightPhrases : [];
     const safeDetected = Array.isArray(analysis?.detectedWords) ? analysis.detectedWords : [];
 
-    if (fillers === 0) {
-      clarityText = `Zero filler words detected. Articulation was disciplined, concise, and clean throughout.`;
+    if (wordsCount < 8 || wpm <= 0) {
+      clarityText = `Only ${wordsCount} spoken word(s) were captured (${wpm} WPM). Ensure your microphone picks up clear speech for at least 15 seconds so fillers can be evaluated honestly.`;
+      clarityStatus = "Insufficient Audio";
+    } else if (fillers === 0) {
+      clarityText = `Zero filler words detected across ${wordsCount} spoken words. Articulation was disciplined and concise.`;
       clarityStatus = "Disciplined";
     } else if (fillers <= 2) {
       const sample = safeHighlights.slice(0, 2).join(', ');
@@ -369,104 +376,62 @@ function AICoachSection({ session, transcriptAnalysis: externalAnalysis }: AICoa
     };
   }, [topic, eye, posture, wpm, fillers, wordsCount, duration, analysis]);
 
-  // Dynamically generated, transcript-aware Strengths
+  // Strictly data-driven Strengths from real session AI output + verified telemetry
   const strengthsList = useMemo(() => {
-    const list: string[] = [];
-
-    // Gaze strength
-    if (eye >= 65) {
-      list.push(`Steady Camera Gaze: Maintained ${eye}% direct engagement, establishing professional eye contact.`);
-    }
-
-    // Posture strength
-    if (posture >= 70) {
-      list.push(`Composed Posture: Upright spinal alignment (${posture}%) supported steady vocal projection.`);
-    }
-
-    // Transcript-specific strengths
-    if (lowerTranscript.includes('my name is') || lowerTranscript.includes('i am')) {
-      const nameMatch = lowerTranscript.match(/my name is\s+(?:hi\s+)?([a-zA-Z]+)/i);
-      const name = nameMatch ? nameMatch[1] : '';
-      list.push(name ? `Clear Self-Introduction: Explicitly introduced your name ("${name}").` : `Clear Self-Introduction: Explicitly introduced yourself by name.`);
-    }
-
-    if (lowerTranscript.includes('degree') || lowerTranscript.includes('science') || lowerTranscript.includes('engineering') || lowerTranscript.includes('college')) {
-      list.push(`Academic Foundation: Explicitly highlighted your degree and educational discipline.`);
-    }
-
-    if (fillers === 0) {
-      list.push(`Disciplined Verbal Delivery: Zero filler crutches or verbal hesitations detected.`);
-    }
-
-    if (wpm >= 125 && wpm <= 165) {
-      list.push(`Optimal Cadence: Balanced speaking rate (${wpm} WPM) with natural conversational flow.`);
-    }
+    const backendStrengths = Array.isArray((session as any)?.strengths)
+      ? (session as any).strengths.filter((s: string) => s && !s.toLowerCase().includes('completed the practice session'))
+      : [];
+    const list: string[] = [...backendStrengths];
 
     if (list.length === 0) {
-      list.push("Completed the practice session with consistent effort.");
-      list.push("Clear vocal projection captured by the system.");
+      if (eye >= 65) list.push(`Steady Camera Gaze: Maintained ${eye}% direct lens engagement.`);
+      if (posture >= 70) list.push(`Composed Posture: Upright alignment (${posture}%) supported vocal projection.`);
+      if (wordsCount >= 12 && fillers === 0 && wpm > 0) {
+        list.push(`Disciplined Verbal Delivery: Zero filler words across ${wordsCount} spoken words.`);
+      }
+      if (wpm >= 125 && wpm <= 165 && wordsCount >= 12) {
+        list.push(`Optimal Cadence: Balanced ${wpm} WPM conversational pace.`);
+      }
+      if (list.length === 0) {
+        list.push(`Baseline audit completed (${duration}s) — use these measurements to target your next session.`);
+      }
     }
-
     return list.slice(0, 3);
-  }, [eye, posture, wpm, fillers, lowerTranscript]);
+  }, [session, eye, posture, wpm, fillers, wordsCount, duration]);
 
-  // Dynamically generated, transcript-aware Targeted Improvements
+  // Strictly data-driven Improvements — zero leftover hardcoded test strings
   const improvementsList = useMemo(() => {
-    const list: string[] = [];
-
-    // 1. Repetition stutter in opening (e.g. "hello hello" or multiple greetings)
-    if (lowerTranscript.includes('hello hello') || lowerTranscript.match(/\b([a-zA-Z]{2,})\s+\1\b/i)) {
-      list.push(`Smooth Opening: Avoid repeated greetings ("hello hello"). Take a 1-second breath and open with a single, crisp greeting: "Good morning, my name is..."`);
-    }
-
-    // 2. Introduction phrasing ("my name is hi ...")
-    if (lowerTranscript.includes('my name is hi')) {
-      list.push(`Introduction Phrasing: You said "my name is hi...". Separate greeting from identity: "Good morning. My name is [Name]."`);
-    }
-
-    // 3. Tense error ("currently completed")
-    if (lowerTranscript.includes('currently completed') || lowerTranscript.includes('am currently completed')) {
-      list.push(`Verb Tense Precision: Corrected "currently completed" to "have completed". Say: "I have completed my degree in Science."`);
-    }
-
-    // 4. Academic phrasing ("degree science syllabus")
-    if (lowerTranscript.includes('degree science syllabus') || lowerTranscript.includes('science syllabus')) {
-      list.push(`Academic Phrasing: Instead of "degree science syllabus", say: "degree in Science, specializing in [Major Subject]."`);
-    }
-
-    // 5. Hesitation / Fillers
-    if (fillers > 0) {
-      const safeHighlights = Array.isArray(analysis?.highlightPhrases) ? analysis.highlightPhrases : [];
-      const sample = safeHighlights.slice(0, 2).join(' & ');
-      list.push(`Hesitation Control: Detected ${fillers} verbal pause/filler moment(s)${sample ? ` (${sample})` : ''}. Replace reflexive sounds with an unhurried 1-second silent breath.`);
-    }
-
-    // 6. Response depth (word count vs duration)
-    if (wordsCount < 35 && duration >= 30) {
-      list.push(`Expand Response Depth: You spoke ${wordsCount} words in ${Math.floor(duration/60)}m ${duration%60}s (${wpm} WPM with extended pauses). In campus HR rounds, aim for 80–120 words covering your key technical projects and strengths.`);
-    } else if (wpm < 125 && wpm > 0 && wordsCount >= 35) {
-      list.push(`Increase Speaking Pace: Delivery was ${wpm} WPM. Aim for 130–155 WPM for fluid, confident interview momentum.`);
-    } else if (wpm > 165) {
-      list.push(`Pacing Control: Speaking rate was rapid (${wpm} WPM). Insert deliberate pauses between key points.`);
-    }
-
-    // 7. Gaze
-    if (eye < 65) {
-      list.push(`Hold Camera Gaze: Camera contact was ${eye}%. Train your gaze directly into the webcam lens rather than looking down.`);
-    }
-
-    // 8. Posture
-    if (posture < 65) {
-      list.push(`Posture Alignment: Measured at ${posture}%. Sit tall with open shoulders to project executive composure.`);
-    }
+    const backendImprovements = Array.isArray((session as any)?.improvements)
+      ? (session as any).improvements.filter((s: string) => s && !s.toLowerCase().includes('keep practicing to improve'))
+      : [];
+    const list: string[] = [...backendImprovements];
 
     if (list.length === 0) {
-      list.push("Continue practicing across different interview topics to build spontaneous fluency.");
-      list.push("Aim to quantify project outcomes with measurable numbers or metrics.");
+      if (wordsCount < 8 || wpm <= 0) {
+        list.push(`Speech Capture Check: Only ${wordsCount} word(s) transcribed. Speak clearly near the mic for 15+ seconds.`);
+      }
+      if (fillers > 0) {
+        const safeHighlights = Array.isArray(analysis?.highlightPhrases) ? analysis.highlightPhrases : [];
+        const sample = safeHighlights.slice(0, 3).join(', ');
+        list.push(`Hesitation Control: Detected ${fillers} filler/hesitation sound(s)${sample ? ` (${sample})` : ''}. Pause silently for 1s instead.`);
+      }
+      if (wpm > 0 && wpm < 125 && wordsCount >= 12) {
+        list.push(`Increase Pace: Measured at ${wpm} WPM; target 130–155 WPM for crisp momentum.`);
+      } else if (wpm > 165) {
+        list.push(`Slow Down Slightly: Measured at ${wpm} WPM; insert short pauses between key ideas.`);
+      }
+      if (eye < 65) {
+        list.push(`Hold Camera Gaze: Measured at ${eye}% (target 75%+). Focus directly on the webcam dot.`);
+      }
+      if (posture < 65) {
+        list.push(`Posture Alignment: Measured at ${posture}%. Sit upright with relaxed, squared shoulders.`);
+      }
+      if (list.length === 0) {
+        list.push("Test yourself on a new scenario topic or try a 3-minute session to build stamina.");
+      }
     }
-
     return list.slice(0, 4);
-  }, [eye, posture, wpm, fillers, lowerTranscript, wordsCount, duration, analysis, wpm]);
+  }, [session, eye, posture, wpm, fillers, wordsCount, analysis]);
 
   return (
     <div className="space-y-4">
@@ -728,166 +693,84 @@ interface DetectedPhraseItem {
   reason: string;
 }
 
-function ExecutiveSpeechPolisherSection({ transcript, topic }: { transcript: string; topic?: string }) {
+function ExecutiveSpeechPolisherSection({ transcript, topic, language }: { transcript: string; topic?: string; language?: string }) {
   const [copied, setCopied] = useState(false);
+  const [isPolishing, setIsPolishing] = useState(false);
+  const [aiPolished, setAiPolished] = useState<{
+    polished_version: string;
+    key_upgrades: string[];
+    detected_phrases: DetectedPhraseItem[];
+  } | null>(null);
+
   const text = (transcript || '').trim();
-  const lowerText = text.toLowerCase();
+  const user = getCurrentUser();
 
-  const { originalSpoken, polishedVersion, keyImprovements, detectedPhrases } = useMemo(() => {
-    if (!text || text.length < 8) {
-      return {
-        originalSpoken: "",
-        polishedVersion: "",
-        keyImprovements: [],
-        detectedPhrases: []
-      };
-    }
-
-    // 1. Detect candidate's name if spoken
-    const nameMatch = lowerText.match(/\b(?:my name is|myself|i am)\s+([a-zA-Z]+)\b/i);
-    const candidateName = nameMatch ? nameMatch[1].charAt(0).toUpperCase() + nameMatch[1].slice(1) : "Candidate";
-
-    // 2. Detect technical and project entities in the speech
-    const hasML = /machine\s+learning|models|training/i.test(lowerText);
-    const hasDev = /development|full\s*stack|star\s+development|software|web/i.test(lowerText);
-    const hasApp = /application|confidence\s+builder|platform|record|sessions/i.test(lowerText);
-    const hasInterview = /interview|placement|practicing/i.test(lowerText);
-    const hasDegree = /degree|major|college|bachelor/i.test(lowerText);
-
-    let polished = "";
-    let improvements: string[] = [];
-
-    // Case A: Self-Introduction & Background Speech
-    if (lowerText.includes("my name is") || lowerText.includes("myself") || lowerText.includes("good evening") || lowerText.includes("good morning") || lowerText.includes("hello")) {
-      const greeting = lowerText.includes("good morning") ? "Good morning" : (lowerText.includes("good afternoon") ? "Good afternoon" : (lowerText.includes("good evening") ? "Good evening" : "Hello"));
-      
-      const techFocus = (hasDev && hasML) 
-        ? "Full-Stack Software Development and Machine Learning" 
-        : (hasML ? "Machine Learning Model Engineering" : (hasDev ? "Full-Stack Software Engineering" : "Applied Technology"));
-
-      const degreePhrase = hasDegree ? "I am currently completing my degree" : "I have a foundational background in engineering";
-      
-      const p1 = `${greeting}. My name is ${candidateName}, and ${degreePhrase.toLowerCase()} with a specialization in ${techFocus}.`;
-      
-      let p2 = "";
-      if (hasApp) {
-        p2 = "Over the past two years, I have architected an autonomous confidence-building platform that records user practice sessions and evaluates spoken delivery telemetry in real time.";
-      } else {
-        p2 = "Throughout my coursework and engineering initiatives, I have focused on designing scalable, full-stack systems to address practical industry requirements.";
-      }
-
-      let p3 = "";
-      if (hasInterview) {
-        p3 = "The system delivers objective diagnostic feedback to help candidates systematically prepare for competitive technical and HR interviews.";
-      } else {
-        p3 = "I am excited to contribute my hands-on development expertise, problem-solving rigor, and analytical skills to this role.";
-      }
-
-      polished = `${p1} ${p2} ${p3}`;
-      improvements = [
-        "Eliminated conversational run-on syntax and repetitive crutches ('basically', 'kind of', 'sort of').",
-        "Structured the response into the 3-part Executive Framework: Professional Identity, Technical Architecture, and Value Impact.",
-        "Upgraded acoustic transcription artifacts ('wear in', 'star development') into precise engineering vocabulary ('wherein', 'full-stack software development')."
-      ];
-    } else {
-      // Case B: General or Technical Statement Restructuring
-      let sentences = text.split(/(?<=[.?!])\s+|\n+/).map(s => s.trim()).filter(Boolean);
-      if (sentences.length <= 1) {
-        const raw = text
-          .replace(/\s+/g, ' ')
-          .replace(/\b(basically\s+with|and\s+basically|so\s+basically)\b/gi, ". In particular,")
-          .replace(/\b(and\s+i\s+have|and\s+it\s+is)\b/gi, ". Furthermore, it is")
-          .replace(/\b(wear\s+in|where\s+in)\b/gi, "wherein candidates can")
-          .replace(/\b(and\s+based\s+on)\b/gi, ". Based on")
-          .replace(/\b(so\s+it\s+is\s+very\s+helpful)\b/gi, ". Consequently, the platform is highly effective");
-        
-        sentences = raw.split(/\.\s+/).map(s => s.trim()).filter(Boolean);
-      }
-
-      const polishedSentences = sentences.slice(0, 3).map(s => {
-        let clean = s
-          .replace(/\b(basically|actually|sort of|kind of|you know|and all that)\b/gi, "")
-          .replace(/\s+/g, " ")
-          .trim();
-        clean = clean.charAt(0).toUpperCase() + clean.slice(1);
-        if (!/[.?!]$/.test(clean)) clean += ".";
-        return clean;
+  useEffect(() => {
+    if (!text || text.length < 10) return;
+    let cancelled = false;
+    setIsPolishing(true);
+    fetch('/api/sessions/polish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        transcript: text,
+        topic: topic || 'General Practice Session',
+        userName: user?.name || undefined,
+        language: language || 'en-IN',
+      }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data && data.polished_version) {
+          setAiPolished(data);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setIsPolishing(false);
       });
-
-      polished = polishedSentences.join(" ");
-      improvements = [
-        "Partitioned compounding run-on sentences into distinct, authoritative declarative clauses.",
-        "Filtered subconscious hesitation crutches to elevate executive composure.",
-        "Inserted formal transition markers to ensure argumentative coherence."
-      ];
-    }
-
-    // 3. Scan ONLY for phrases ACTUALLY uttered in the candidate's transcript
-    const detected: DetectedPhraseItem[] = [];
-
-    // "basically"
-    const basicallyMatches = lowerText.match(/\bbasically\b/g);
-    if (basicallyMatches && basicallyMatches.length > 0) {
-      detected.push({
-        spoken: `basically (used ${basicallyMatches.length}x)`,
-        replacement: "fundamentally / specifically / in particular",
-        reason: "Reflexive conversational filler. Replace with intentional signposts or silence."
-      });
-    }
-
-    // "sort of" / "kind of"
-    const kindOfMatches = lowerText.match(/\b(kind of|sort of)\b/g);
-    if (kindOfMatches && kindOfMatches.length > 0) {
-      detected.push({
-        spoken: `sort of / kind of (used ${kindOfMatches.length}x)`,
-        replacement: "an engineered / a specialized / a focused",
-        reason: "Hedging crutch that projects uncertainty. State capabilities with conviction."
-      });
-    }
-
-    // "wear in" / "wherein"
-    if (/\bwear in\b/i.test(lowerText)) {
-      detected.push({
-        spoken: "wear in",
-        replacement: "wherein / in which candidates can",
-        reason: "Speech-to-text acoustic artifact. Enunciate clearly for technical transcription."
-      });
-    }
-
-    // "star development" -> full-stack development
-    if (/\bstar development\b/i.test(lowerText)) {
-      detected.push({
-        spoken: "star development",
-        replacement: "full-stack development / software engineering",
-        reason: "Clarifies phonetic slurring into standard professional technical terminology."
-      });
-    }
-
-    // "passout" / "passed out"
-    if (/\b(passout|passed out)\b/i.test(lowerText)) {
-      detected.push({
-        spoken: "passout / passed out",
-        replacement: "graduated in [Year] / recent graduate",
-        reason: "Replaces colloquial Indianism with standard international academic completion."
-      });
-    }
-
-    // "myself [name]"
-    if (/\bmyself\s+[a-z]+\b/i.test(lowerText)) {
-      detected.push({
-        spoken: "myself [Name]",
-        replacement: "I am [Name] / My name is [Name]",
-        reason: "Corrects colloquial introductory syntax to formal corporate English."
-      });
-    }
-
-    return {
-      originalSpoken: `"${text}"`,
-      polishedVersion: polished,
-      keyImprovements: improvements,
-      detectedPhrases: detected
+    return () => {
+      cancelled = true;
     };
-  }, [text, lowerText]);
+  }, [text, topic, language]);
+
+  // Honest deterministic fallback: strictly removes actual fillers & repetitions from user's real words (ZERO fabricated stories)
+  const fallbackPolish = useMemo(() => {
+    if (!text || text.length < 10) {
+      return { polishedVersion: '', keyImprovements: [], detectedPhrases: [] as DetectedPhraseItem[] };
+    }
+    const analysis = detectFillersAndHesitations(text);
+    let clean = text
+      .replace(/\b(um+|uh+|uhm+|er+|ah+|hmm+|huh+|you know|i mean|kind of|kinda|sort of|basically|actually|literally|matlab|yaani|hai na)\b/gi, '')
+      .replace(/\b([a-zA-Z]{2,})\s+\1\b/gi, '$1')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/^[,\.]+|[,\.]+$/g, '')
+      .trim();
+    if (clean) {
+      clean = clean.charAt(0).toUpperCase() + clean.slice(1) + (/[.?!]$/.test(clean) ? '' : '.');
+    }
+    const detected: DetectedPhraseItem[] = analysis.detectedWords.map((item) => ({
+      spoken: `${item.word} (${item.count}x)`,
+      replacement: '1-second silent pause / direct phrasing',
+      reason: 'Captured in your real transcript; cutting verbal crutches increases authority.',
+    }));
+    const upgrades = [
+      detected.length > 0
+        ? `Removed ${analysis.totalCount} detected filler/hesitation phrase(s) directly from your transcript.`
+        : 'Preserved your original structure and cleaned sentence punctuation.',
+      'Edited strictly from your own spoken words with zero fabricated content.',
+    ];
+    return { polishedVersion: clean || text, keyImprovements: upgrades, detectedPhrases: detected };
+  }, [text]);
+
+  const polishedVersion = aiPolished?.polished_version || fallbackPolish.polishedVersion;
+  const keyImprovements = (aiPolished?.key_upgrades && aiPolished.key_upgrades.length > 0)
+    ? aiPolished.key_upgrades
+    : fallbackPolish.keyImprovements;
+  const detectedPhrases = (aiPolished?.detected_phrases && aiPolished.detected_phrases.length > 0)
+    ? aiPolished.detected_phrases
+    : fallbackPolish.detectedPhrases;
 
   const handleCopy = () => {
     if (!polishedVersion) return;
@@ -908,41 +791,37 @@ function ExecutiveSpeechPolisherSection({ transcript, topic }: { transcript: str
             </div>
             <div>
               <CardTitle className="text-xs font-bold uppercase tracking-wider text-white">
-                Executive Speech Restructuring & Phrasing Polish
+                Real-Speech Refinement & Phrasing Polish
               </CardTitle>
               <CardDescription className="text-[11px] text-slate-400 mt-0.5">
-                Restructuring raw spoken conversational audio into crisp, recruiter-ready professional delivery
+                Polished strictly from your actual spoken transcript — zero fabricated sentences
               </CardDescription>
             </div>
           </div>
           <Badge variant="outline" className="text-[10px] border-indigo-500/30 text-indigo-300 bg-indigo-500/10 py-0.5 px-2.5 font-semibold w-fit">
-            AI Speech Architecture
+            {isPolishing ? 'Polishing with AI...' : 'Transcript-Grounded AI'}
           </Badge>
         </div>
       </CardHeader>
 
       <CardContent className="p-5 space-y-5">
-        {/* Comparison: Spoken vs Polished */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          
-          {/* Left: What You Said */}
           <div className="p-4 rounded-xl bg-red-500/[0.02] border border-red-500/20 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-bold uppercase tracking-wider text-rose-400">
-                What You Said (Raw Spoken Audio)
+                What You Actually Spoke
               </span>
-              <span className="text-[10px] text-slate-500 font-mono">Unedited Speech</span>
+              <span className="text-[10px] text-slate-500 font-mono">Raw Transcript</span>
             </div>
             <p className="text-xs font-mono text-slate-300 leading-relaxed italic break-words">
-              {originalSpoken}
+              "{text}"
             </p>
           </div>
 
-          {/* Right: Executive Polished Version */}
           <div className="p-4 rounded-xl bg-emerald-500/[0.03] border border-emerald-500/25 space-y-2 relative group">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
-                Executive Polished Version
+                Refined Delivery Version
               </span>
               <Button
                 variant="outline"
@@ -951,22 +830,27 @@ function ExecutiveSpeechPolisherSection({ transcript, topic }: { transcript: str
                 className="h-7 px-2.5 text-[11px] gap-1.5 border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 transition-all"
               >
                 {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                <span>{copied ? 'Copied' : 'Copy Clean Pitch'}</span>
+                <span>{copied ? 'Copied' : 'Copy Clean Version'}</span>
               </Button>
             </div>
-            <p className="text-xs text-white font-medium leading-relaxed break-words">
-              "{polishedVersion}"
-            </p>
+            {isPolishing && !aiPolished ? (
+              <div className="flex items-center gap-2 text-xs text-slate-400 py-2">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+                <span>Refining your real transcript...</span>
+              </div>
+            ) : (
+              <p className="text-xs text-white font-medium leading-relaxed break-words">
+                "{polishedVersion}"
+              </p>
+            )}
           </div>
-
         </div>
 
-        {/* Key Upgrades Made */}
         <div className="p-3.5 rounded-xl bg-white/[0.02] border border-white/[0.06] space-y-2">
           <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-            Key Phrasing & Structural Upgrades Made:
+            Edits Applied to Your Speech:
           </span>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
             {keyImprovements.map((imp, idx) => (
               <div key={idx} className="flex items-start gap-2 text-[11px] text-slate-300 leading-snug">
                 <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 mt-0.5 shrink-0" />
@@ -976,11 +860,10 @@ function ExecutiveSpeechPolisherSection({ transcript, topic }: { transcript: str
           </div>
         </div>
 
-        {/* Detected Colloquial Phrases (Rendered ONLY if phrases actually occurred in audio) */}
         {detectedPhrases.length > 0 ? (
           <div className="space-y-2 pt-2 border-t border-white/[0.06]">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-              Identified Slang & Fillers Detected in Your Audio ({detectedPhrases.length}):
+              Fillers & Hesitations Found in Your Transcript ({detectedPhrases.length}):
             </span>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {detectedPhrases.map((item, idx) => (
@@ -998,7 +881,7 @@ function ExecutiveSpeechPolisherSection({ transcript, topic }: { transcript: str
         ) : (
           <div className="p-3 rounded-lg bg-emerald-500/[0.03] border border-emerald-500/20 text-xs text-emerald-400 flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
-            <span>Exceptional Verbal Economy: Zero colloquial slang or repetitive conversational crutches detected in your speech.</span>
+            <span>No explicit filler words matched in the captured transcript.</span>
           </div>
         )}
       </CardContent>
@@ -1792,8 +1675,13 @@ function ReportView() {
     retry: 2,
   });
 
+  const reportUserId = sessionStorage.getItem('userId') || localStorage.getItem('userId');
   const { data: allUserSessions } = useQuery<Session[]>({
-    queryKey: ['/api/sessions'],
+    queryKey: ['/api/sessions', reportUserId],
+    queryFn: async () => {
+      const resp = await fetch(`/api/sessions${reportUserId ? `?userId=${reportUserId}` : ''}`);
+      return resp.ok ? resp.json() : [];
+    },
     retry: 1,
   });
 
@@ -1820,7 +1708,7 @@ function ReportView() {
       if (lastCompleted) {
         try {
           const parsed = JSON.parse(lastCompleted);
-          if (!sessionId || parsed.id === sessionId || sessionId.startsWith('miral-') || sessionId.startsWith('local-') || sessionId.startsWith('vanidarpan-')) {
+          if (!sessionId || parsed.id === sessionId) {
             return parsed;
           }
         } catch {}
@@ -1861,8 +1749,8 @@ function ReportView() {
         if (!sessionId) return allUserSessions[0];
       }
 
-      // 6. Last ditch fallback to last completed session regardless of ID match
-      if (lastCompleted) {
+      // 6. Only fallback to last completed session when no specific sessionId was requested
+      if (!sessionId && lastCompleted) {
         try { return JSON.parse(lastCompleted); } catch {}
       }
 
@@ -1889,19 +1777,22 @@ function ReportView() {
     const mergedEye = getEyeContact(baseSession) > 0 ? getEyeContact(baseSession) : getEyeContact(localBackupSession);
     const mergedPosture = getPosture(baseSession) > 0 ? getPosture(baseSession) : getPosture(localBackupSession);
     const mergedWpm = getWpm(baseSession) > 0 ? getWpm(baseSession) : getWpm(localBackupSession);
-    const mergedFillers = getFillers(baseSession) >= 0 ? getFillers(baseSession) : getFillers(localBackupSession);
-    const mergedConfidence = getConfidence(baseSession) > 0 ? getConfidence(baseSession) : (getConfidence(localBackupSession) > 0 ? getConfidence(localBackupSession) : 85);
+    const mergedFillers = Math.max(getFillers(baseSession), getFillers(localBackupSession));
+    const mergedConfidence = getConfidence(baseSession) > 0 ? getConfidence(baseSession) : getConfidence(localBackupSession);
+    const baseTx = (baseSession?.transcript || '').trim();
+    const localTx = (localBackupSession?.transcript || '').trim();
+    const bestTranscript = baseTx.length >= localTx.length ? baseTx : localTx;
 
     return {
-      ...(baseSession || {}),
       ...(localBackupSession || {}),
+      ...(baseSession || {}),
       duration: mergedDuration,
       eyeContactPercentage: mergedEye,
       postureScore: mergedPosture,
       wordsPerMinute: mergedWpm,
       fillerWordsCount: mergedFillers,
       confidenceScore: mergedConfidence,
-      transcript: baseSession?.transcript || localBackupSession?.transcript || '',
+      transcript: bestTranscript,
       topic: baseSession?.topic || localBackupSession?.topic || 'General Practice Session',
       strengths: (baseSession?.strengths && baseSession.strengths.length > 0) ? baseSession.strengths : (localBackupSession?.strengths || ["Consistent visual focus", "Clear vocal delivery"]),
       improvements: (baseSession?.improvements && baseSession.improvements.length > 0) ? baseSession.improvements : (localBackupSession?.improvements || ["Maintain 130-155 WPM speaking cadence", "Keep practicing to eliminate filler words"]),
@@ -2333,7 +2224,7 @@ function ReportView() {
           <PersonalizedProgressCard session={activeSession} allUserSessions={allUserSessions || []} />
           <ExecutiveCompetencyRubric session={activeSession} />
           <AICoachSection session={activeSession} transcriptAnalysis={transcriptAnalysis} />
-          <ExecutiveSpeechPolisherSection transcript={activeSession.transcript || ''} topic={activeSession.topic} />
+          <ExecutiveSpeechPolisherSection transcript={activeSession.transcript || ''} topic={activeSession.topic} language={(activeSession as any).language} />
           <RecommendedLearningSection session={activeSession} />
           {sessionId && (
             <SessionFeedbackCard 

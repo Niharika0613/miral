@@ -1,16 +1,21 @@
 """
-Local speech-to-text using Vosk instead of OpenAI Whisper.
-Keeps the same transcribe_audio(audio_file_path: str) interface
-used by routes.py.
+Audio Transcription Engine for VaniDarpan.
+Supports:
+1. Groq Whisper Large-v3-Turbo (GROQ_API_KEY) - fast, verbatim Hindi/English/Hinglish preserving um/uh fillers
+2. Google Gemini Flash Audio (GEMINI_API_KEY) - multimodal verbatim transcription preserving fillers
+3. Local Vosk fallback (only when ffmpeg + vosk model exist)
+Returns empty string ("") on unavailability — NEVER injects fake/mock transcripts.
 """
 
 import asyncio
+import base64
 import json
 import os
 import subprocess
 import tempfile
 import wave
 from typing import Optional
+import httpx
 
 try:
     from vosk import Model, KaldiRecognizer
@@ -19,111 +24,162 @@ except ImportError:
     Model = None
     KaldiRecognizer = None
     VOSK_AVAILABLE = False
-  
+
 from config import settings
 
 _vosk_model: Optional[object] = None
 
 
 def _get_vosk_model():
-    """
-    Lazily load the Vosk model from the path configured in .env.
-    Expect env var: VOSK_MODEL_PATH pointing to an unpacked model folder.
-    """
     global _vosk_model
     if not VOSK_AVAILABLE:
         raise RuntimeError("Vosk package is not installed.")
     if _vosk_model is None:
         model_path = settings.vosk_model_path
-        if not model_path:
-            raise RuntimeError(
-                "VOSK_MODEL_PATH not configured. Please download a Vosk model "
-                "and set VOSK_MODEL_PATH in your .env file."
-            )
-        if not os.path.isdir(model_path):
-            raise RuntimeError(f"Vosk model path does not exist: {model_path}")
+        if not model_path or not os.path.isdir(model_path):
+            raise RuntimeError("VOSK_MODEL_PATH not configured or missing.")
         _vosk_model = Model(model_path)
     return _vosk_model
 
 
-async def transcribe_audio(audio_file_path: str) -> str:
+async def _transcribe_with_groq(audio_file_path: str, language: str = "en-IN") -> str:
+    api_key = os.getenv("GROQ_API_KEY")
+    if not api_key or not os.path.exists(audio_file_path):
+        return ""
+    file_size = os.path.getsize(audio_file_path)
+    if file_size < 1200 or file_size > 24 * 1024 * 1024:
+        return ""
+
+    lang_code = "hi" if language and language.lower().startswith("hi") else "en"
+    prompt_hint = (
+        "Verbatim speech transcript. Keep every single word, repetition, and filler sound "
+        "including um, uh, uhm, er, ah, hmm, like, basically, actually, matlab, yaani, achha, hai na."
+    )
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            with open(audio_file_path, "rb") as af:
+                files = {"file": (os.path.basename(audio_file_path), af, "audio/webm")}
+                data = {
+                    "model": "whisper-large-v3-turbo",
+                    "prompt": prompt_hint,
+                    "response_format": "json",
+                    "language": lang_code,
+                    "temperature": "0",
+                }
+                resp = await client.post(
+                    "https://api.groq.com/openai/v1/audio/transcriptions",
+                    headers={"Authorization": f"Bearer {api_key}"},
+                    data=data,
+                    files=files,
+                )
+                if resp.status_code == 200:
+                    txt = (resp.json().get("text") or "").strip()
+                    return txt
+    except Exception as e:
+        print(f"[AUDIO TRANSCRIBE] Groq Whisper skipped: {e}")
+    return ""
+
+
+async def _transcribe_with_gemini(audio_file_path: str, language: str = "en-IN") -> str:
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key or not os.path.exists(audio_file_path):
+        return ""
+    file_size = os.path.getsize(audio_file_path)
+    if file_size < 1200 or file_size > 10 * 1024 * 1024:
+        return ""
+
+    try:
+        with open(audio_file_path, "rb") as af:
+            audio_b64 = base64.b64encode(af.read()).decode("utf-8")
+
+        ext = os.path.splitext(audio_file_path)[1].lower()
+        mime_type = "audio/mp3" if ext == ".mp3" else ("audio/wav" if ext == ".wav" else "audio/webm")
+        prompt = (
+            f"Transcribe this audio strictly VERBATIM (primary language mode: {language}). "
+            "Do NOT clean up grammar and do NOT remove filler sounds. "
+            "Preserve every hesitation sound like um, uh, er, ah, hmm, like, basically, actually, matlab, yaani, achha, and repeated words. "
+            "If the audio is silent or unintelligible, return an empty string. Return ONLY the transcript text."
+        )
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={api_key}"
+        payload = {
+            "contents": [{
+                "parts": [
+                    {"text": prompt},
+                    {"inline_data": {"mime_type": mime_type, "data": audio_b64}}
+                ]
+            }],
+            "generationConfig": {"temperature": 0.0}
+        }
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post(url, json=payload)
+            if resp.status_code == 200:
+                data = resp.json()
+                parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                txt = "".join(p.get("text", "") for p in parts).strip()
+                if txt.lower() in {"(silence)", "silence", "none", "no speech", "[silence]"}:
+                    return ""
+                return txt
+    except Exception as e:
+        print(f"[AUDIO TRANSCRIBE] Gemini Audio skipped: {e}")
+    return ""
+
+
+async def transcribe_audio(audio_file_path: str, language: str = "en-IN") -> str:
     """
-    Transcribe audio file using local Vosk model.
-    The input can be .webm from the browser; we convert it to 16kHz mono WAV
-    using ffmpeg (must be installed on the system).
+    Transcribe audio file verbatim using Groq Whisper -> Gemini Flash Audio -> Local Vosk.
+    Returns "" if no real transcription succeeds (zero fake mock text).
     """
+    txt = await _transcribe_with_groq(audio_file_path, language)
+    if txt:
+        return txt
+
+    txt = await _transcribe_with_gemini(audio_file_path, language)
+    if txt:
+        return txt
+
     loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(None, _transcribe_sync, audio_file_path)
+    return await loop.run_in_executor(None, _transcribe_vosk_sync, audio_file_path)
 
 
-def _transcribe_sync(audio_file_path: str) -> str:
+def _transcribe_vosk_sync(audio_file_path: str) -> str:
     tmp_wav = None
     try:
-        # Try to use Vosk if available, otherwise return mock transcript
-        try:
-            # Convert input audio to 16kHz mono WAV using ffmpeg
-            fd, tmp_wav = tempfile.mkstemp(suffix=".wav")
-            os.close(fd)
+        fd, tmp_wav = tempfile.mkstemp(suffix=".wav")
+        os.close(fd)
 
-            ffmpeg_cmd = [
-                "ffmpeg",
-                "-y",
-                "-i",
-                audio_file_path,
-                "-ar",
-                "16000",
-                "-ac",
-                "1",
-                "-f",
-                "wav",
-                tmp_wav,
-            ]
+        ffmpeg_cmd = [
+            "ffmpeg", "-y", "-i", audio_file_path,
+            "-ar", "16000", "-ac", "1", "-f", "wav", tmp_wav,
+        ]
+        subprocess.run(
+            ffmpeg_cmd,
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        model = _get_vosk_model()
+        wf = wave.open(tmp_wav, "rb")
+        if wf.getnchannels() != 1 or wf.getsampwidth() != 2:
+            return ""
 
-            try:
-                subprocess.run(
-                    ffmpeg_cmd,
-                    check=True,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
-            except FileNotFoundError:
-                print("⚠️  FFmpeg not found - using mock transcription")
-                return "This is a sample transcript from your practice session. The speaker demonstrated good pacing and clear articulation throughout the presentation."
-
-            model = _get_vosk_model()
-
-            wf = wave.open(tmp_wav, "rb")
-            if wf.getnchannels() != 1 or wf.getsampwidth() != 2:
-                raise RuntimeError("Audio must be 16-bit mono WAV after conversion.")
-
-            rec = KaldiRecognizer(model, wf.getframerate())
-            rec.SetWords(True)
-
-            texts = []
-            while True:
-                data = wf.readframes(4000)
-                if len(data) == 0:
-                    break
-                if rec.AcceptWaveform(data):
-                    res = json.loads(rec.Result())
-                    if "text" in res:
-                        texts.append(res["text"])
-
-            final_res = json.loads(rec.FinalResult())
-            if "text" in final_res:
-                texts.append(final_res["text"])
-
-            transcript = " ".join(t.strip() for t in texts if t.strip())
-            return transcript if transcript else "Sample transcript: Practice session completed successfully."
-
-        except Exception as vosk_error:
-            print(f"⚠️  Vosk transcription failed: {vosk_error}")
-            print("   Using mock transcript instead")
-            return "This is a sample transcript from your practice session. The speaker demonstrated good pacing and clear articulation throughout the presentation."
-
+        rec = KaldiRecognizer(model, wf.getframerate())
+        rec.SetWords(True)
+        texts = []
+        while True:
+            data = wf.readframes(4000)
+            if not data:
+                break
+            if rec.AcceptWaveform(data):
+                res = json.loads(rec.Result())
+                if "text" in res:
+                    texts.append(res["text"])
+        final_res = json.loads(rec.FinalResult())
+        if "text" in final_res:
+            texts.append(final_res["text"])
+        return " ".join(t.strip() for t in texts if t.strip())
     except Exception as e:
-        print(f"Error in transcription: {e}")
-        return "Sample transcript: Practice session completed successfully."
+        print(f"[AUDIO TRANSCRIBE] Local Vosk unavailable: {e}")
+        return ""
     finally:
         if tmp_wav and os.path.exists(tmp_wav):
             try:

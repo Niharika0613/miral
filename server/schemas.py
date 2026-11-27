@@ -116,3 +116,10 @@ class LiveFeedbackResponse(BaseModel):
     improvements: List[str]
     confidence_score: int
     role_specific_tips: List[str]
+
+
+class SpeechPolishRequest(BaseModel):
+    transcript: str
+    topic: Optional[str] = "General Practice Session"
+    userName: Optional[str] = None
+    language: Optional[str] = "en-IN"

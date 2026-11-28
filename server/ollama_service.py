@@ -24,7 +24,7 @@ except ImportError:
     OLLAMA_AVAILABLE = False
 
 
-COACH_PROMPT_TEMPLATE = """You are the Lead Executive Speech & Communication Coach for VaniDarpan (Universal AI Communication & Placement Intelligence Platform).
+COACH_PROMPT_TEMPLATE = """You are the Lead Executive Speech & Communication Coach for VaniDarpan (Universal AI Communication & Confidence Practice Platform).
 Analyze this practice session telemetry and provide authoritative, personalized, non-generic feedback.
 
 SESSION TELEMETRY:
@@ -58,9 +58,17 @@ CRITICAL RULES:
 def _build_profile_section(user_profile: Optional[Dict[str, Any]]) -> str:
     if not user_profile:
         return ""
-    lines = ["\nCANDIDATE PROFILE & PRACTICE HISTORY:"]
+    lines = ["\nSPEAKER PROFILE & PRACTICE HISTORY:"]
     if user_profile.get("name"):
-        lines.append(f"- Candidate Name: {user_profile['name']}")
+        lines.append(f"- Speaker Name: {user_profile['name']}")
+    if user_profile.get("account_track"):
+        lines.append(f"- Background / Persona: {user_profile['account_track']}")
+    if user_profile.get("target_role"):
+        lines.append(f"- Primary Speaking Goal: {user_profile['target_role']}")
+    if user_profile.get("skill_level"):
+        lines.append(f"- Self-Rated Comfort Level: {user_profile['skill_level']}")
+    if user_profile.get("institution"):
+        lines.append(f"- School / College / Org: {user_profile['institution']}")
     total = user_profile.get("total_sessions", 0)
     lines.append(f"- Past Completed Sessions: {total}")
     if total > 0:
@@ -159,7 +167,6 @@ async def _try_gemini(
 ) -> Optional[Dict[str, Any]]:
     """Google Gemini 1.5/2.0 Flash Integration"""
     try:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={api_key}"
         context_sec = f"\nADDITIONAL CONTEXT: {context}\n" if context else ""
         prompt = COACH_PROMPT_TEMPLATE.format(
             eye_contact=eye_contact,
@@ -180,12 +187,18 @@ async def _try_gemini(
                 "response_mime_type": "application/json"
             }
         }
-        async with httpx.AsyncClient(timeout=12.0) as client:
-            resp = await client.post(url, json=payload)
-            if resp.status_code == 200:
-                data = resp.json()
-                text = data["candidates"][0]["content"]["parts"][0]["text"]
-                return _clean_and_parse_json(text)
+        async with httpx.AsyncClient(timeout=14.0) as client:
+            for model_id in ("gemini-2.5-flash", "gemini-2.0-flash"):
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
+                resp = await client.post(url, json=payload)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    text = data["candidates"][0]["content"]["parts"][0]["text"]
+                    parsed = _clean_and_parse_json(text)
+                    if parsed:
+                        return parsed
+                else:
+                    print(f"[AI ROUTER] Gemini {model_id} status={resp.status_code}")
     except Exception as e:
         print(f"[AI ROUTER] Gemini call skipped: {e}")
     return None
@@ -645,18 +658,19 @@ STRICT GROUNDING RULES:
 
     if gemini_key:
         try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={gemini_key}"
             payload = {
                 "contents": [{"parts": [{"text": prompt}]}],
                 "generationConfig": {"temperature": 0.25, "response_mime_type": "application/json"},
             }
-            async with httpx.AsyncClient(timeout=12.0) as client:
-                resp = await client.post(url, json=payload)
-                if resp.status_code == 200:
-                    txt = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-                    parsed = await _parse_polish(txt)
-                    if parsed:
-                        return parsed
+            async with httpx.AsyncClient(timeout=14.0) as client:
+                for model_id in ("gemini-2.5-flash", "gemini-2.0-flash"):
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={gemini_key}"
+                    resp = await client.post(url, json=payload)
+                    if resp.status_code == 200:
+                        txt = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                        parsed = await _parse_polish(txt)
+                        if parsed:
+                            return parsed
         except Exception as e:
             print(f"[POLISH] Gemini skipped: {e}")
 

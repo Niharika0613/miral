@@ -1,5 +1,5 @@
 // client/src/pages/dashboard.tsx
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useLocation } from 'wouter';
 import { 
@@ -23,7 +23,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import type { Session } from '@shared/schema';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
-import { getCurrentUser, isLoggedIn } from '@/utils/auth';
+import { getCurrentUser, isLoggedIn, isProfileComplete, setUserProfileMeta } from '@/utils/auth';
 
 // Safe metric extraction helper supporting both camelCase and snake_case API serialization
 const getConfidence = (s: any): number => Math.round(s?.confidenceScore ?? s?.confidence_score ?? 0);
@@ -44,6 +44,20 @@ export default function Dashboard() {
     setLocation('/login');
     return null;
   }
+
+  const [profileDone, setProfileDone] = useState(() => isProfileComplete(userId));
+  useEffect(() => {
+    if (!userId) return;
+    fetch(`/api/users/${userId}/profile`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.user) {
+          setUserProfileMeta(userId, data.user);
+          setProfileDone(Boolean(data.user.profileComplete));
+        }
+      })
+      .catch(() => {});
+  }, [userId]);
   
   const { data: sessions, isLoading } = useQuery<Session[]>({
     queryKey: ['/api/sessions', userId],
@@ -240,6 +254,31 @@ export default function Dashboard() {
             </div>
           </div>
         </div>
+
+        {/* Complete Profile Nudge (Shown only if student hasn't filled College/Track details yet) */}
+        {!profileDone && (
+          <Card className="border border-indigo-500/30 bg-indigo-500/[0.04] shadow-xs">
+            <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                  <Sparkles className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                  <span>Complete Your Speaker Profile (20 sec) — Personalize Your Progress Card</span>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Tell us whether you're a school debater, college student, professional, or solo learner — plus your goals, language & institution — so your AI coaching & certificates fit you.
+                </p>
+              </div>
+              <Button
+                size="sm"
+                onClick={() => setLocation('/profile')}
+                className="text-xs font-semibold h-8 px-4 bg-indigo-600 hover:bg-indigo-700 text-white shrink-0 gap-1"
+              >
+                <span>Complete Profile</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Button>
+            </CardContent>
+          </Card>
+        )}
 
         {/* Aggregate Stats Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

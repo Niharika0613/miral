@@ -101,6 +101,36 @@ else:
 engine = primary_engine or sqlite_engine
 AsyncSessionLocal = PrimarySessionLocal or SqliteSessionLocal
 
+async def _ensure_optional_columns(conn, is_sqlite: bool):
+    """Safely add new nullable User columns on existing databases without data loss."""
+    from sqlalchemy import text
+    new_cols = [
+        ("college", "TEXT" if is_sqlite else "VARCHAR"),
+        ("branch", "TEXT" if is_sqlite else "VARCHAR"),
+        ("roll_number", "TEXT" if is_sqlite else "VARCHAR"),
+        ("batch_year", "TEXT" if is_sqlite else "VARCHAR"),
+        ("section", "TEXT" if is_sqlite else "VARCHAR"),
+        ("account_track", "TEXT" if is_sqlite else "VARCHAR"),
+        ("phone", "TEXT" if is_sqlite else "VARCHAR"),
+        ("target_role", "TEXT" if is_sqlite else "VARCHAR"),
+        ("college_contact", "TEXT" if is_sqlite else "VARCHAR"),
+        ("skill_level", "TEXT" if is_sqlite else "VARCHAR"),
+        ("preferred_language", "TEXT" if is_sqlite else "VARCHAR"),
+    ]
+    try:
+        if is_sqlite:
+            res = await conn.execute(text("PRAGMA table_info(users)"))
+            existing = {row[1] for row in res.fetchall()}
+            for col_name, col_type in new_cols:
+                if col_name not in existing:
+                    await conn.execute(text(f"ALTER TABLE users ADD COLUMN {col_name} {col_type}"))
+        else:
+            for col_name, col_type in new_cols:
+                await conn.execute(text(f"ALTER TABLE users ADD COLUMN IF NOT EXISTS {col_name} {col_type}"))
+    except Exception as col_err:
+        print(f"[DATABASE] Optional column sync notice: {col_err}")
+
+
 async def init_db_tables():
     """Initializes tables on both primary and fallback engines safely"""
     # Import all models to ensure metadata is populated
@@ -108,14 +138,17 @@ async def init_db_tables():
     try:
         async with sqlite_engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+            await _ensure_optional_columns(conn, True)
         print("[DATABASE] SQLite fallback tables ready.")
     except Exception as e:
         print(f"[DATABASE] SQLite init error: {e}")
 
     if primary_engine and primary_engine != sqlite_engine:
+        is_primary_sqlite = raw_db_url.startswith("sqlite")
         try:
             async with primary_engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
+                await _ensure_optional_columns(conn, is_primary_sqlite)
             print("[DATABASE] Primary database tables initialized successfully.")
         except Exception as e:
             print(f"[DATABASE] Primary DB table init skipped/failed ({e}). Using SQLite fallback.")

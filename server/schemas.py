@@ -123,3 +123,18 @@ class SpeechPolishRequest(BaseModel):
     topic: Optional[str] = "General Practice Session"
     userName: Optional[str] = None
     language: Optional[str] = "en-IN"
+
+
+class UserProfileUpdate(BaseModel):
+    name: Optional[str] = None
+    accountTrack: Optional[str] = None
+    college: Optional[str] = None
+    collegeContact: Optional[str] = None
+    branch: Optional[str] = None
+    rollNumber: Optional[str] = None
+    batchYear: Optional[str] = None
+    section: Optional[str] = None
+    phone: Optional[str] = None
+    targetRole: Optional[str] = None
+    skillLevel: Optional[str] = None
+    preferredLanguage: Optional[str] = None

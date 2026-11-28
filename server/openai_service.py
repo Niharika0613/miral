@@ -100,7 +100,6 @@ async def _transcribe_with_gemini(audio_file_path: str, language: str = "en-IN")
             "Preserve every hesitation sound like um, uh, er, ah, hmm, like, basically, actually, matlab, yaani, achha, and repeated words. "
             "If the audio is silent or unintelligible, return an empty string. Return ONLY the transcript text."
         )
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={api_key}"
         payload = {
             "contents": [{
                 "parts": [
@@ -110,15 +109,20 @@ async def _transcribe_with_gemini(audio_file_path: str, language: str = "en-IN")
             }],
             "generationConfig": {"temperature": 0.0}
         }
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            resp = await client.post(url, json=payload)
-            if resp.status_code == 200:
-                data = resp.json()
-                parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-                txt = "".join(p.get("text", "") for p in parts).strip()
-                if txt.lower() in {"(silence)", "silence", "none", "no speech", "[silence]"}:
-                    return ""
-                return txt
+        async with httpx.AsyncClient(timeout=25.0) as client:
+            for model_id in ("gemini-2.5-flash", "gemini-2.0-flash"):
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
+                resp = await client.post(url, json=payload)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                    out_txt = "".join(p.get("text", "") for p in parts).strip()
+                    if out_txt.lower() in {"(silence)", "silence", "none", "no speech", "[silence]"}:
+                        return ""
+                    if out_txt:
+                        return out_txt
+                else:
+                    print(f"[AUDIO TRANSCRIBE] Gemini {model_id} status={resp.status_code}")
     except Exception as e:
         print(f"[AUDIO TRANSCRIBE] Gemini Audio skipped: {e}")
     return ""

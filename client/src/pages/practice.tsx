@@ -173,7 +173,44 @@ export default function Practice() {
     return count;
   }, []);
 
-  // Speech Recognition Stream with Accurate Final/Interim Separation & Hindi (hi-IN) Support
+  const recGenRef = useRef(0);
+  const lastSpeechResultAtRef = useRef(0);
+  const micStallStartedAtRef = useRef(0);
+  const micLevelRef = useRef(0);
+  useEffect(() => { micLevelRef.current = micLevel; }, [micLevel]);
+
+  // Helper to update pace & filler counters cleanly from latest full transcript
+  const updateLiveMetricsFromText = useCallback((combined: string) => {
+    if (!combined) return;
+    setLiveTranscript(combined);
+
+    const now = Date.now();
+    const intervals = speechIntervalsRef.current;
+    if (intervals.length > 0 && (now - intervals[intervals.length - 1].end) < 2200) {
+      intervals[intervals.length - 1].end = now;
+    } else {
+      intervals.push({ start: now, end: now + 800 });
+    }
+
+    const words = combined.split(/\s+/).filter(Boolean);
+    const rawActiveSpeakingSecs = intervals.reduce(
+      (sum, inv) => sum + Math.max(0.6, (inv.end - inv.start) / 1000),
+      0
+    );
+    const activeSpeakingSeconds = Math.max(words.length * 0.31, rawActiveSpeakingSecs);
+
+    if (words.length > 0 && activeSpeakingSeconds >= 1.5) {
+      const rawWpm = Math.round(words.length / (activeSpeakingSeconds / 60));
+      setEstimatedWPM(Math.min(210, Math.max(50, rawWpm)));
+    } else if (words.length > 0) {
+      setEstimatedWPM(135);
+    }
+
+    transcriptWordCountRef.current = words.length;
+    setFillerWordsCount(countFillersAccurate(combined) + acousticHesitationsRef.current);
+  }, [countFillersAccurate]);
+
+  // Speech Recognition Stream: immediate incremental final flush + stall watchdog for long speeches
   const startAudioStream = useCallback(() => {
     const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRecognition) {
@@ -187,9 +224,19 @@ export default function Practice() {
         return;
       }
 
+      const myGen = ++recGenRef.current;
+
       try {
         if (recognitionRef.current) {
-          try { recognitionRef.current.onend = null; recognitionRef.current.stop(); } catch {}
+          // Flush any trailing interim words before cycling
+          if (activeSessionTextRef.current) {
+            persistedTranscriptRef.current = [persistedTranscriptRef.current, activeSessionTextRef.current].filter(Boolean).join(' ').trim();
+            activeSessionTextRef.current = '';
+          }
+          try {
+            recognitionRef.current.onend = null;
+            recognitionRef.current.stop();
+          } catch {}
           recognitionRef.current = null;
         }
 
@@ -199,63 +246,48 @@ export default function Practice() {
         recognition.maxAlternatives = 1;
         recognition.lang = speechLangRef.current || 'en-IN';
 
-        let instanceFinal = '';
+        let flushedResultIdx = 0;
 
         recognition.onstart = () => {
-          if (isRecordingRef.current) {
-            setIsAudioStreaming(true);
-          }
+          if (myGen !== recGenRef.current || !isRecordingRef.current) return;
+          lastSpeechResultAtRef.current = Date.now();
+          setIsAudioStreaming(true);
         };
 
         recognition.onresult = (event: any) => {
-          let finalPart = '';
-          let interimPart = '';
-          for (let i = 0; i < event.results.length; i++) {
+          if (myGen !== recGenRef.current) return;
+          lastSpeechResultAtRef.current = Date.now();
+          micStallStartedAtRef.current = 0;
+
+          let newlyFinalized = '';
+          let currentInterim = '';
+
+          for (let i = flushedResultIdx; i < event.results.length; i++) {
             const res = event.results[i];
             const txt = (res[0]?.transcript || '').trim();
-            if (!txt) continue;
             if (res.isFinal) {
-              finalPart += (finalPart ? ' ' : '') + txt;
-            } else {
-              interimPart += (interimPart ? ' ' : '') + txt;
+              if (txt) {
+                newlyFinalized += (newlyFinalized ? ' ' : '') + txt;
+              }
+              flushedResultIdx = i + 1;
+            } else if (txt) {
+              currentInterim += (currentInterim ? ' ' : '') + txt;
             }
           }
 
-          instanceFinal = finalPart;
-          activeSessionTextRef.current = [finalPart, interimPart].filter(Boolean).join(' ').trim();
+          if (newlyFinalized) {
+            persistedTranscriptRef.current = [persistedTranscriptRef.current, newlyFinalized].filter(Boolean).join(' ').trim();
+          }
+          activeSessionTextRef.current = currentInterim;
 
-          const combined = [persistedTranscriptRef.current, activeSessionTextRef.current].filter(Boolean).join(' ').trim();
+          const combined = [persistedTranscriptRef.current, currentInterim].filter(Boolean).join(' ').trim();
           if (combined) {
-            setLiveTranscript(combined);
-
-            const now = Date.now();
-            const intervals = speechIntervalsRef.current;
-            if (intervals.length > 0 && (now - intervals[intervals.length - 1].end) < 2200) {
-              intervals[intervals.length - 1].end = now;
-            } else {
-              intervals.push({ start: now, end: now + 800 });
-            }
-
-            const words = combined.split(/\s+/).filter(Boolean);
-            const rawActiveSpeakingSecs = intervals.reduce(
-              (sum, inv) => sum + Math.max(0.6, (inv.end - inv.start) / 1000),
-              0
-            );
-            const activeSpeakingSeconds = Math.max(words.length * 0.31, rawActiveSpeakingSecs);
-
-            if (words.length > 0 && activeSpeakingSeconds >= 1.5) {
-              const rawWpm = Math.round(words.length / (activeSpeakingSeconds / 60));
-              setEstimatedWPM(Math.min(210, Math.max(50, rawWpm)));
-            } else if (words.length > 0) {
-              setEstimatedWPM(135);
-            }
-
-            transcriptWordCountRef.current = words.length;
-            setFillerWordsCount(countFillersAccurate(combined) + acousticHesitationsRef.current);
+            updateLiveMetricsFromText(combined);
           }
         };
 
         recognition.onerror = (e: any) => {
+          if (myGen !== recGenRef.current) return;
           const errType = e?.error;
           if (errType === 'not-allowed' || errType === 'service-not-allowed') {
             setIsAudioStreaming(false);
@@ -265,20 +297,20 @@ export default function Practice() {
         };
 
         recognition.onend = () => {
-          const toFlush = instanceFinal || activeSessionTextRef.current;
-          if (toFlush) {
-            persistedTranscriptRef.current = [persistedTranscriptRef.current, toFlush].filter(Boolean).join(' ').trim();
+          if (myGen !== recGenRef.current) return;
+          // Flush any remaining interim text when Chrome cycles a continuous turn
+          if (activeSessionTextRef.current) {
+            persistedTranscriptRef.current = [persistedTranscriptRef.current, activeSessionTextRef.current].filter(Boolean).join(' ').trim();
             activeSessionTextRef.current = '';
-            instanceFinal = '';
             setLiveTranscript(persistedTranscriptRef.current);
           }
 
           if (isRecordingRef.current) {
             setTimeout(() => {
-              if (isRecordingRef.current) {
+              if (isRecordingRef.current && myGen === recGenRef.current) {
                 initRecognitionSession();
               }
-            }, 50);
+            }, 60);
           } else {
             setIsAudioStreaming(false);
           }
@@ -288,19 +320,45 @@ export default function Practice() {
         recognition.start();
       } catch (err) {
         console.warn("Speech recognition initialization caught:", err);
-        if (isRecordingRef.current) {
+        if (isRecordingRef.current && myGen === recGenRef.current) {
           setTimeout(() => {
-            if (isRecordingRef.current) initRecognitionSession();
+            if (isRecordingRef.current && myGen === recGenRef.current) initRecognitionSession();
           }, 250);
         }
       }
     };
 
+    lastSpeechResultAtRef.current = Date.now();
     initRecognitionSession();
-  }, [countFillersAccurate]);
+  }, [updateLiveMetricsFromText]);
+
+  // Watchdog: if user is continuously speaking loudly (micLevel > 10) for 4.5s without STT output, cycle recognition
+  useEffect(() => {
+    if (!isRecording) {
+      micStallStartedAtRef.current = 0;
+      return;
+    }
+    const wd = setInterval(() => {
+      if (!isRecordingRef.current) return;
+      const now = Date.now();
+      if (micLevelRef.current > 10 && now - lastSpeechResultAtRef.current > 4500) {
+        if (!micStallStartedAtRef.current) {
+          micStallStartedAtRef.current = now;
+        } else if (now - micStallStartedAtRef.current > 1200) {
+          micStallStartedAtRef.current = 0;
+          lastSpeechResultAtRef.current = now;
+          startAudioStream();
+        }
+      } else {
+        micStallStartedAtRef.current = 0;
+      }
+    }, 1500);
+    return () => clearInterval(wd);
+  }, [isRecording, startAudioStream]);
 
   const stopAudioStream = useCallback(() => {
     isRecordingRef.current = false;
+    recGenRef.current += 1;
     if (activeSessionTextRef.current) {
       persistedTranscriptRef.current = [persistedTranscriptRef.current, activeSessionTextRef.current].filter(Boolean).join(' ').trim();
       activeSessionTextRef.current = '';
@@ -308,6 +366,7 @@ export default function Practice() {
     }
     if (recognitionRef.current) {
       try {
+        recognitionRef.current.onend = null;
         recognitionRef.current.stop();
       } catch {
         try { recognitionRef.current.abort(); } catch {}
@@ -634,6 +693,10 @@ export default function Practice() {
     const targetSessionId = sessionIdRef.current || sessionId || `miral-${Date.now()}`;
     setIsSaving(true);
     try {
+      if (recognitionRef.current) {
+        try { recognitionRef.current.stop(); } catch {}
+        await new Promise((r) => setTimeout(r, 240));
+      }
       isRecordingRef.current = false;
       const audioBlob = await stopRecording();
       stopAudioStream();

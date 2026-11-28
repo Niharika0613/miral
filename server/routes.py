@@ -37,6 +37,7 @@ from schemas import (
     LiveFeedbackRequest,
     LiveFeedbackResponse,
     SpeechPolishRequest,
+    UserProfileUpdate,
 )
 
 router = APIRouter()
@@ -330,6 +331,94 @@ async def reset_password(data: ResetPasswordRequest, db: AsyncSession = Depends(
         except Exception as fb_err:
             raise HTTPException(status_code=500, detail=str(fb_err))
 
+def _serialize_user_profile(user) -> Dict[str, Any]:
+    track = getattr(user, "account_track", None) or ("college" if getattr(user, "college", None) else "")
+    has_name = bool(user.name and str(user.name).strip())
+    has_track = bool(track)
+    has_goal = bool(getattr(user, "target_role", None) and str(getattr(user, "target_role", "")).strip())
+    has_level = bool(getattr(user, "skill_level", None))
+    needs_inst = track in ("school", "college", "campus")
+    has_inst = bool(getattr(user, "college", None) and str(getattr(user, "college", "")).strip())
+    checks = [has_name, has_track, has_goal, has_inst if needs_inst else has_level]
+    completion_pct = round((sum(1 for c in checks if c) / len(checks)) * 100)
+    is_complete = has_name and has_track and has_goal and (has_inst if needs_inst else True)
+    return {
+        "id": user.id,
+        "email": user.email,
+        "name": user.name or user.email.split("@")[0],
+        "plan": getattr(user, "plan", "free") or "free",
+        "pro_until": user.pro_until.isoformat() if getattr(user, "pro_until", None) else "2028-12-31T23:59:59Z",
+        "accountTrack": track or None,
+        "college": getattr(user, "college", None),
+        "collegeContact": getattr(user, "college_contact", None),
+        "branch": getattr(user, "branch", None),
+        "rollNumber": getattr(user, "roll_number", None),
+        "batchYear": getattr(user, "batch_year", None),
+        "section": getattr(user, "section", None),
+        "phone": getattr(user, "phone", None),
+        "targetRole": getattr(user, "target_role", None),
+        "skillLevel": getattr(user, "skill_level", None),
+        "preferredLanguage": getattr(user, "preferred_language", None),
+        "profileComplete": is_complete,
+        "completionPercentage": completion_pct,
+    }
+
+
+@router.get("/api/users/{user_id}/profile", response_model=dict)
+async def get_user_profile(user_id: str, db: AsyncSession = Depends(get_db)):
+    """Fetch complete user profile & completion status with SQLite fallback."""
+    async def _run(session: AsyncSession):
+        user = await storage.get_user_by_id(user_id, session)
+        if not user:
+            raise HTTPException(status_code=404, detail="User not found")
+        return {"user": _serialize_user_profile(user)}
+
+    try:
+        return await _run(db)
+    except HTTPException:
+        raise
+    except Exception:
+        async with SqliteSessionLocal() as fb_session:
+            return await _run(fb_session)
+
+
+@router.put("/api/users/{user_id}/profile", response_model=dict)
+async def update_user_profile_route(user_id: str, data: UserProfileUpdate, db: AsyncSession = Depends(get_db)):
+    """Complete or update user profile (college, branch, roll no, TPO contact, phone, track)."""
+    clean_payload = {
+        "name": data.name.strip() if data.name else None,
+        "account_track": data.accountTrack.strip().lower() if data.accountTrack else None,
+        "college": data.college.strip() if data.college is not None else None,
+        "college_contact": data.collegeContact.strip() if data.collegeContact is not None else None,
+        "branch": data.branch.strip() if data.branch else None,
+        "roll_number": data.rollNumber.strip().upper() if data.rollNumber else None,
+        "batch_year": data.batchYear.strip() if data.batchYear else None,
+        "section": data.section.strip().upper() if data.section else None,
+        "phone": data.phone.strip() if data.phone else None,
+        "target_role": data.targetRole.strip() if data.targetRole else None,
+        "skill_level": data.skillLevel.strip() if data.skillLevel else None,
+        "preferred_language": data.preferredLanguage.strip() if data.preferredLanguage else None,
+    }
+
+    async def _run(session: AsyncSession):
+        user = await storage.get_user_by_id(user_id, session)
+        if not user:
+            raise HTTPException(status_code=404, detail="User not found")
+        updated = await storage.update_user_profile(user_id, clean_payload, session)
+        return {"user": _serialize_user_profile(updated)}
+
+    try:
+        return await _run(db)
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[PROFILE UPDATE NOTICE] Retrying on SQLite due to: {e}")
+        async with sqlite_engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        async with SqliteSessionLocal() as fb_session:
+            return await _run(fb_session)
+
+
 # ============ FEEDBACK ROUTES ============
 
 @router.post("/api/feedback", response_model=dict)
@@ -551,10 +640,10 @@ async def complete_session(
         filler_words_count = max(int(fillerWordsCount or 0), live_fillers_sum, audio_fillers_sum)
 
         final_word_count = len((transcript or "").split())
-        if final_word_count > 0 and (not words_per_minute or words_per_minute <= 0):
-            words_per_minute = calculate_words_per_minute(transcript, int(duration))
-        elif final_word_count == 0:
+        if final_word_count == 0:
             words_per_minute = 0
+        elif (not words_per_minute or words_per_minute <= 0) or (audio_words > max(live_words, 1) * 1.15):
+            words_per_minute = calculate_words_per_minute(transcript, int(duration))
 
         eye_contact_percentage = max(0, min(100, eye_contact_percentage))
         posture_score = max(0, min(100, posture_score))
@@ -601,6 +690,10 @@ async def complete_session(
                     eye_delta = round(eye_contact_percentage - (last_ps.eye_contact_percentage or 0), 1)
                     user_profile_ctx = {
                         "name": candidate_name,
+                        "account_track": getattr(user_obj, "account_track", None),
+                        "target_role": getattr(user_obj, "target_role", None),
+                        "skill_level": getattr(user_obj, "skill_level", None),
+                        "institution": getattr(user_obj, "college", None),
                         "total_sessions": total_past,
                         "avg_confidence": avg_conf,
                         "avg_eye_contact": avg_eye,
@@ -618,7 +711,14 @@ async def complete_session(
                         "language": language,
                     }
                 elif candidate_name:
-                    user_profile_ctx = {"name": candidate_name, "total_sessions": 0}
+                    user_profile_ctx = {
+                        "name": candidate_name,
+                        "account_track": getattr(user_obj, "account_track", None) if user_obj else None,
+                        "target_role": getattr(user_obj, "target_role", None) if user_obj else None,
+                        "skill_level": getattr(user_obj, "skill_level", None) if user_obj else None,
+                        "institution": getattr(user_obj, "college", None) if user_obj else None,
+                        "total_sessions": 0,
+                    }
                     progress_insights["candidateName"] = candidate_name
             except Exception as prof_err:
                 print(f"[PROFILE CONTEXT NOTICE] Could not load user history: {prof_err}")
@@ -766,202 +866,396 @@ async def polish_session_speech(req: SpeechPolishRequest):
 
 
 # ==============================================================================
-# TPO INSTITUTIONAL INTELLIGENCE & PLACEMENT ANALYTICS API
+# TPO INSTITUTIONAL INTELLIGENCE & REAL-TIME COHORT AGGREGATION API
 # ==============================================================================
 
+BRANCH_FULL_NAMES = {
+    "CSE": "Computer Science & Engineering",
+    "IT": "Information Technology",
+    "ECE": "Electronics & Communication",
+    "ME": "Mechanical Engineering",
+    "CE": "Civil Engineering",
+    "MBA": "Management & Analytics",
+    "GEN": "General / Multidisciplinary",
+}
+
+
+def _classify_tier(score: float) -> tuple[str, str]:
+    if score >= 82.0:
+        return ("tier1", "Tier-1 Recruiter Ready")
+    if score >= 70.0:
+        return ("core", "Core Placement Ready")
+    if score >= 60.0:
+        return ("targeted", "Targeted Practice Needed")
+    return ("critical", "Faculty Intervention Required")
+
+
+def _compute_tier_distribution(avg_score: float, explicit_scores: Optional[List[float]] = None) -> Dict[str, Any]:
+    """
+    Compute exact tier distribution (T1..T4 summing strictly to 100%).
+    Uses actual student scores when available (live mode / real students), or
+    distinct continuous model per department readiness score (no copy-paste buckets).
+    """
+    if explicit_scores:
+        total = len(explicit_scores)
+        t1 = sum(1 for s in explicit_scores if s >= 82.0)
+        t2 = sum(1 for s in explicit_scores if 70.0 <= s < 82.0)
+        t3 = sum(1 for s in explicit_scores if 60.0 <= s < 70.0)
+        t4 = total - t1 - t2 - t3
+        p1 = round((t1 / total) * 100)
+        p2 = round((t2 / total) * 100)
+        p3 = round((t3 / total) * 100)
+        p4 = max(0, 100 - p1 - p2 - p3)
+    else:
+        # Smooth logistic-like distribution calibrated per exact department readiness score
+        offset = avg_score - 75.0
+        p1 = max(4, min(68, round(24 + offset * 2.3)))
+        p4 = max(1, min(35, round(8 - offset * 0.9)))
+        p3 = max(4, min(38, round(18 - offset * 0.85)))
+        p2 = max(10, 100 - p1 - p3 - p4)
+        # Ensure exact sum = 100
+        diff = 100 - (p1 + p2 + p3 + p4)
+        p2 += diff
+
+    priority = "Low Intervention" if avg_score >= 78 else ("Moderate Drills" if avg_score >= 70 else "High Priority Drills")
+    return {
+        "tier1_pct": p1,
+        "tier2_pct": p2,
+        "tier3_pct": p3,
+        "tier4_pct": p4,
+        "priority": priority,
+    }
+
+
+def _relative_time_label(dt: Optional[datetime]) -> str:
+    if not dt:
+        return "Recently"
+    try:
+        now = datetime.utcnow()
+        naive = dt.replace(tzinfo=None) if getattr(dt, "tzinfo", None) else dt
+        secs = max(0, (now - naive).total_seconds())
+        if secs < 180:
+            return "Just now"
+        if secs < 3600:
+            return f"{int(secs // 60)}m ago"
+        if secs < 86400:
+            return f"{int(secs // 3600)}h ago"
+        days = int(secs // 86400)
+        return "Yesterday" if days == 1 else f"{days}d ago"
+    except Exception:
+        return "Recently"
+
+
 BENCHMARK_STUDENTS = [
-    {"name": "Niharika Sharma", "roll_number": "22CS1001", "branch": "CSE", "branch_full": "Computer Science & Engineering", "batch": "2026", "section": "A", "sessions_completed": 14, "readiness_score": 89.4, "eye_contact": 84.0, "wpm": 145.0, "filler_count": 0, "tier": "Tier-1 Recruiter Ready", "tier_badge": "tier1", "last_session": "Just now"},
-    {"name": "Aarav Gupta", "roll_number": "22CS1018", "branch": "CSE", "branch_full": "Computer Science & Engineering", "batch": "2026", "section": "A", "sessions_completed": 9, "readiness_score": 86.2, "eye_contact": 81.0, "wpm": 152.0, "filler_count": 1, "tier": "Tier-1 Recruiter Ready", "tier_badge": "tier1", "last_session": "2 hours ago"},
-    {"name": "Ananya Roy", "roll_number": "22IT1005", "branch": "IT", "branch_full": "Information Technology", "batch": "2026", "section": "A", "sessions_completed": 11, "readiness_score": 85.0, "eye_contact": 79.0, "wpm": 142.0, "filler_count": 1, "tier": "Tier-1 Recruiter Ready", "tier_badge": "tier1", "last_session": "4 hours ago"},
-    {"name": "Devansh Verma", "roll_number": "22CS1045", "branch": "CSE", "branch_full": "Computer Science & Engineering", "batch": "2026", "section": "B", "sessions_completed": 8, "readiness_score": 83.5, "eye_contact": 78.0, "wpm": 158.0, "filler_count": 1, "tier": "Core Placement Ready", "tier_badge": "core", "last_session": "Yesterday"},
-    {"name": "Sanya Malhotra", "roll_number": "22MB1012", "branch": "MBA", "branch_full": "Management & Analytics", "batch": "2026", "section": "A", "sessions_completed": 12, "readiness_score": 88.0, "eye_contact": 86.0, "wpm": 146.0, "filler_count": 0, "tier": "Tier-1 Recruiter Ready", "tier_badge": "tier1", "last_session": "Yesterday"},
-    {"name": "Rohan Mehra", "roll_number": "22EC1022", "branch": "ECE", "branch_full": "Electronics & Communication", "batch": "2026", "section": "A", "sessions_completed": 6, "readiness_score": 76.0, "eye_contact": 72.0, "wpm": 139.0, "filler_count": 2, "tier": "Core Placement Ready", "tier_badge": "core", "last_session": "Yesterday"},
-    {"name": "Kavya Iyer", "roll_number": "22IT1034", "branch": "IT", "branch_full": "Information Technology", "batch": "2026", "section": "B", "sessions_completed": 7, "readiness_score": 78.4, "eye_contact": 74.0, "wpm": 144.0, "filler_count": 2, "tier": "Core Placement Ready", "tier_badge": "core", "last_session": "2 days ago"},
-    {"name": "Aditya Joshi", "roll_number": "22EC1058", "branch": "ECE", "branch_full": "Electronics & Communication", "batch": "2026", "section": "B", "sessions_completed": 5, "readiness_score": 71.5, "eye_contact": 69.0, "wpm": 136.0, "filler_count": 3, "tier": "Core Placement Ready", "tier_badge": "core", "last_session": "2 days ago"},
-    {"name": "Pooja Trivedi", "roll_number": "22CE1014", "branch": "CE", "branch_full": "Civil Engineering", "batch": "2026", "section": "A", "sessions_completed": 4, "readiness_score": 67.0, "eye_contact": 65.0, "wpm": 128.0, "filler_count": 3, "tier": "Targeted Practice Needed", "tier_badge": "targeted", "last_session": "3 days ago"},
-    {"name": "Vikram Rathore", "roll_number": "22ME1009", "branch": "ME", "branch_full": "Mechanical Engineering", "batch": "2026", "section": "A", "sessions_completed": 4, "readiness_score": 62.8, "eye_contact": 59.0, "wpm": 121.0, "filler_count": 4, "tier": "Targeted Practice Needed", "tier_badge": "targeted", "last_session": "3 days ago"},
-    {"name": "Meera Nambiar", "roll_number": "22CS1088", "branch": "CSE", "branch_full": "Computer Science & Engineering", "batch": "2026", "section": "B", "sessions_completed": 10, "readiness_score": 87.5, "eye_contact": 82.0, "wpm": 147.0, "filler_count": 0, "tier": "Tier-1 Recruiter Ready", "tier_badge": "tier1", "last_session": "4 days ago"},
-    {"name": "Rahul Deshmukh", "roll_number": "22ME1042", "branch": "ME", "branch_full": "Mechanical Engineering", "batch": "2026", "section": "B", "sessions_completed": 2, "readiness_score": 52.0, "eye_contact": 51.0, "wpm": 114.0, "filler_count": 5, "tier": "Faculty Intervention Required", "tier_badge": "critical", "last_session": "5 days ago"},
-    {"name": "Tanvi Agarwal", "roll_number": "22EC1090", "branch": "ECE", "branch_full": "Electronics & Communication", "batch": "2026", "section": "B", "sessions_completed": 8, "readiness_score": 79.2, "eye_contact": 75.0, "wpm": 141.0, "filler_count": 1, "tier": "Core Placement Ready", "tier_badge": "core", "last_session": "5 days ago"},
-    {"name": "Sameer Khan", "roll_number": "22CE1038", "branch": "CE", "branch_full": "Civil Engineering", "batch": "2026", "section": "A", "sessions_completed": 3, "readiness_score": 64.0, "eye_contact": 62.0, "wpm": 124.0, "filler_count": 3, "tier": "Targeted Practice Needed", "tier_badge": "targeted", "last_session": "6 days ago"},
-    {"name": "Ritika Saxena", "roll_number": "22MB1030", "branch": "MBA", "branch_full": "Management & Analytics", "batch": "2026", "section": "A", "sessions_completed": 9, "readiness_score": 84.5, "eye_contact": 80.0, "wpm": 143.0, "filler_count": 1, "tier": "Core Placement Ready", "tier_badge": "core", "last_session": "1 week ago"},
-    {"name": "Karan Patel", "roll_number": "22ME1065", "branch": "ME", "branch_full": "Mechanical Engineering", "batch": "2026", "section": "B", "sessions_completed": 3, "readiness_score": 53.5, "eye_contact": 54.0, "wpm": 118.0, "filler_count": 5, "tier": "Faculty Intervention Required", "tier_badge": "critical", "last_session": "1 week ago"}
+    {"name": "Niharika Sharma", "roll_number": "22CS1001", "branch": "CSE", "batch": "2026", "section": "A", "sessions_completed": 14, "readiness_score": 89.4, "eye_contact": 84.0, "posture": 85.0, "wpm": 145.0, "filler_count": 0, "last_session": "Just now"},
+    {"name": "Aarav Gupta", "roll_number": "22CS1018", "branch": "CSE", "batch": "2026", "section": "A", "sessions_completed": 9, "readiness_score": 86.2, "eye_contact": 81.0, "posture": 82.0, "wpm": 152.0, "filler_count": 1, "last_session": "2 hours ago"},
+    {"name": "Ananya Roy", "roll_number": "22IT1005", "branch": "IT", "batch": "2026", "section": "A", "sessions_completed": 11, "readiness_score": 85.0, "eye_contact": 79.0, "posture": 81.0, "wpm": 142.0, "filler_count": 1, "last_session": "4 hours ago"},
+    {"name": "Devansh Verma", "roll_number": "22CS1045", "branch": "CSE", "batch": "2026", "section": "B", "sessions_completed": 8, "readiness_score": 80.5, "eye_contact": 78.0, "posture": 79.0, "wpm": 158.0, "filler_count": 1, "last_session": "Yesterday"},
+    {"name": "Sanya Malhotra", "roll_number": "22MB1012", "branch": "MBA", "batch": "2026", "section": "A", "sessions_completed": 12, "readiness_score": 88.0, "eye_contact": 86.0, "posture": 86.0, "wpm": 146.0, "filler_count": 0, "last_session": "Yesterday"},
+    {"name": "Rohan Mehra", "roll_number": "22EC1022", "branch": "ECE", "batch": "2026", "section": "A", "sessions_completed": 6, "readiness_score": 76.0, "eye_contact": 72.0, "posture": 74.0, "wpm": 139.0, "filler_count": 2, "last_session": "Yesterday"},
+    {"name": "Kavya Iyer", "roll_number": "22IT1034", "branch": "IT", "batch": "2026", "section": "B", "sessions_completed": 7, "readiness_score": 78.4, "eye_contact": 74.0, "posture": 75.0, "wpm": 144.0, "filler_count": 2, "last_session": "2 days ago"},
+    {"name": "Aditya Joshi", "roll_number": "22EC1058", "branch": "ECE", "batch": "2026", "section": "B", "sessions_completed": 5, "readiness_score": 71.5, "eye_contact": 69.0, "posture": 72.0, "wpm": 136.0, "filler_count": 3, "last_session": "2 days ago"},
+    {"name": "Pooja Trivedi", "roll_number": "22CE1014", "branch": "CE", "batch": "2026", "section": "A", "sessions_completed": 4, "readiness_score": 67.0, "eye_contact": 65.0, "posture": 68.0, "wpm": 128.0, "filler_count": 3, "last_session": "3 days ago"},
+    {"name": "Vikram Rathore", "roll_number": "22ME1009", "branch": "ME", "batch": "2026", "section": "A", "sessions_completed": 4, "readiness_score": 62.8, "eye_contact": 59.0, "posture": 64.0, "wpm": 121.0, "filler_count": 4, "last_session": "3 days ago"},
+    {"name": "Meera Nambiar", "roll_number": "22CS1088", "branch": "CSE", "batch": "2026", "section": "B", "sessions_completed": 10, "readiness_score": 87.5, "eye_contact": 82.0, "posture": 84.0, "wpm": 147.0, "filler_count": 0, "last_session": "4 days ago"},
+    {"name": "Rahul Deshmukh", "roll_number": "22ME1042", "branch": "ME", "batch": "2026", "section": "B", "sessions_completed": 2, "readiness_score": 52.0, "eye_contact": 51.0, "posture": 58.0, "wpm": 114.0, "filler_count": 5, "last_session": "5 days ago"},
+    {"name": "Tanvi Agarwal", "roll_number": "22EC1090", "branch": "ECE", "batch": "2026", "section": "B", "sessions_completed": 8, "readiness_score": 79.2, "eye_contact": 75.0, "posture": 76.0, "wpm": 141.0, "filler_count": 1, "last_session": "5 days ago"},
+    {"name": "Sameer Khan", "roll_number": "22CE1038", "branch": "CE", "batch": "2026", "section": "A", "sessions_completed": 3, "readiness_score": 64.0, "eye_contact": 62.0, "posture": 66.0, "wpm": 124.0, "filler_count": 3, "last_session": "6 days ago"},
+    {"name": "Ritika Saxena", "roll_number": "22MB1030", "branch": "MBA", "batch": "2026", "section": "A", "sessions_completed": 9, "readiness_score": 81.2, "eye_contact": 80.0, "posture": 81.0, "wpm": 143.0, "filler_count": 1, "last_session": "1 week ago"},
+    {"name": "Karan Patel", "roll_number": "22ME1065", "branch": "ME", "batch": "2026", "section": "B", "sessions_completed": 3, "readiness_score": 53.5, "eye_contact": 54.0, "posture": 59.0, "wpm": 118.0, "filler_count": 5, "last_session": "1 week ago"},
+]
+
+BASE_BENCHMARK_BRANCHES = [
+    {"branch": "MBA", "name": "Management & Analytics", "students_count": 100, "sessions_count": 550, "readiness_score": 84.1, "eye_contact": 82.0, "wpm": 144.5, "filler_rate": 1.0, "posture": 82.4, "key_strength": "Persuasive Executive Cadence & Case Framing", "primary_bottleneck": "Need stronger empirical project metrics in GDs"},
+    {"branch": "CSE", "name": "Computer Science & Engineering", "students_count": 480, "sessions_count": 2420, "readiness_score": 82.6, "eye_contact": 78.4, "wpm": 154.2, "filler_rate": 1.2, "posture": 80.1, "key_strength": "Algorithmic PREP Structuring & Crisp Delivery", "primary_bottleneck": "Rushed Cadence (>160 WPM) during stress rounds"},
+    {"branch": "IT", "name": "Information Technology", "students_count": 240, "sessions_count": 1180, "readiness_score": 79.8, "eye_contact": 75.2, "wpm": 146.0, "filler_rate": 1.5, "posture": 76.5, "key_strength": "System Architecture Trade-off Articulation", "primary_bottleneck": "Gaze drift during complex technical questions"},
+    {"branch": "ECE", "name": "Electronics & Communication", "students_count": 320, "sessions_count": 1390, "readiness_score": 74.2, "eye_contact": 71.0, "wpm": 138.5, "filler_rate": 2.1, "posture": 73.0, "key_strength": "Hardware Concept Grounding & Composure", "primary_bottleneck": "Hesitation pauses and filler crutches under pressure"},
+    {"branch": "CE", "name": "Civil Engineering", "students_count": 120, "sessions_count": 480, "readiness_score": 66.8, "eye_contact": 64.5, "wpm": 126.0, "filler_rate": 2.9, "posture": 68.2, "key_strength": "Project Planning & Site Scenario Execution", "primary_bottleneck": "Monotone vocal delivery without pitch modulation"},
+    {"branch": "ME", "name": "Mechanical Engineering", "students_count": 220, "sessions_count": 820, "readiness_score": 64.6, "eye_contact": 61.2, "wpm": 122.4, "filler_rate": 3.4, "posture": 66.8, "key_strength": "Core Design & Manufacturing Fundamentals", "primary_bottleneck": "Low camera intimacy & slow speaking pace (<125 WPM)"},
 ]
 
 
-@router.get("/api/tpo/stats", response_model=dict)
-async def get_tpo_stats(db: AsyncSession = Depends(get_db)):
-    """Institutional placement readiness and accreditation telemetry overview"""
-    real_sessions_count = 0
-    try:
-        real_sessions = await storage.get_all_sessions(db)
-        real_sessions_count = len(real_sessions) if real_sessions else 0
-    except Exception:
-        pass
+async def _fetch_live_users_and_sessions(db: AsyncSession):
+    """Fetch real registered users and completed sessions with automatic SQLite failover."""
+    async def _query(sess: AsyncSession):
+        users = await storage.get_all_users(sess)
+        sessions = await storage.get_all_sessions(None, sess)
+        return users or [], sessions or []
 
+    try:
+        return await _query(db)
+    except Exception as e:
+        print(f"[TPO LIVE FETCH NOTICE] Retrying on SQLite due to: {e}")
+        try:
+            async with SqliteSessionLocal() as fb_sess:
+                return await _query(fb_sess)
+        except Exception as fb_err:
+            print(f"[TPO LIVE FETCH FALLBACK ERROR] {fb_err}")
+            return [], []
+
+
+async def _build_live_students(db: AsyncSession) -> tuple[List[Dict[str, Any]], int, int]:
+    """
+    Aggregate real DB users & their completed practice sessions into institutional candidate profiles.
+    Returns (live_students_list, registered_users_count, total_completed_sessions_count).
+    """
+    users, sessions = await _fetch_live_users_and_sessions(db)
+    user_map = {str(u.id): u for u in users}
+    grouped: Dict[str, List[Any]] = {}
+
+    for s in sessions:
+        if not s or (s.duration or 0) <= 0:
+            continue
+        key = str(s.user_id) if s.user_id else f"guest_{s.id}"
+        grouped.setdefault(key, []).append(s)
+
+    live_students: List[Dict[str, Any]] = []
+    for uid, sess_list in grouped.items():
+        u = user_map.get(uid)
+        sess_sorted = sorted(sess_list, key=lambda x: x.created_at or datetime.min, reverse=True)
+        count = len(sess_sorted)
+        avg_conf = round(sum(float(s.confidence_score or 0) for s in sess_sorted) / count, 1)
+        avg_eye = round(sum(float(s.eye_contact_percentage or 0) for s in sess_sorted) / count, 1)
+        avg_posture = round(sum(float(s.posture_score or 0) for s in sess_sorted) / count, 1)
+        wpm_vals = [float(s.words_per_minute or 0) for s in sess_sorted if (s.words_per_minute or 0) > 0]
+        avg_wpm = round(sum(wpm_vals) / len(wpm_vals), 1) if wpm_vals else 0.0
+        avg_fillers = round(sum(int(s.filler_words_count or 0) for s in sess_sorted) / count, 1)
+
+        raw_branch = (getattr(u, "branch", None) or "GEN").upper()
+        branch_code = raw_branch if raw_branch in BRANCH_FULL_NAMES else "GEN"
+        display_name = (u.name.strip() if u and u.name else (u.email.split("@")[0].replace(".", " ").title() if u and u.email else "Live Studio Candidate"))
+        roll_no = getattr(u, "roll_number", None) or (f"VD-{str(u.id)[:6].upper()}" if u else f"GUEST-{str(sess_sorted[0].id)[:4].upper()}")
+        t_badge, t_label = _classify_tier(avg_conf)
+
+        live_students.append({
+            "id": str(u.id) if u else f"guest_{sess_sorted[0].id}",
+            "name": display_name,
+            "email": u.email if u else None,
+            "roll_number": roll_no,
+            "branch": branch_code,
+            "branch_full": BRANCH_FULL_NAMES.get(branch_code, "General / Multidisciplinary"),
+            "batch": getattr(u, "batch_year", None) or "2026",
+            "section": getattr(u, "section", None) or "A",
+            "college": getattr(u, "college", None) or None,
+            "college_contact": getattr(u, "college_contact", None) or None,
+            "phone": getattr(u, "phone", None) or None,
+            "account_track": getattr(u, "account_track", None) or "campus",
+            "sessions_completed": count,
+            "readiness_score": avg_conf,
+            "eye_contact": avg_eye,
+            "posture": avg_posture,
+            "wpm": avg_wpm,
+            "filler_count": avg_fillers,
+            "tier": t_label,
+            "tier_badge": t_badge,
+            "last_session": _relative_time_label(sess_sorted[0].created_at),
+            "is_live": True,
+            "recent_sessions": [
+                {
+                    "id": str(rs.id),
+                    "topic": rs.topic or "General Practice Session",
+                    "confidence_score": round(float(rs.confidence_score or 0), 1),
+                    "eye_contact": round(float(rs.eye_contact_percentage or 0), 1),
+                    "wpm": round(float(rs.words_per_minute or 0), 1),
+                    "filler_count": int(rs.filler_words_count or 0),
+                    "duration": int(rs.duration or 0),
+                    "created_at": rs.created_at.isoformat() if rs.created_at else None,
+                }
+                for rs in sess_sorted[:5]
+            ],
+        })
+
+    live_students.sort(key=lambda x: x["readiness_score"], reverse=True)
+    return live_students, len(users), len(sessions)
+
+
+def _format_benchmark_students() -> List[Dict[str, Any]]:
+    out = []
+    for st in BENCHMARK_STUDENTS:
+        t_badge, t_label = _classify_tier(st["readiness_score"])
+        out.append({
+            **st,
+            "id": f"bench_{st['roll_number']}",
+            "branch_full": BRANCH_FULL_NAMES.get(st["branch"], st["branch"]),
+            "tier_badge": t_badge,
+            "tier": t_label,
+            "is_live": False,
+            "recent_sessions": [],
+        })
+    return out
+
+
+@router.get("/api/tpo/stats", response_model=dict)
+async def get_tpo_stats(mode: str = "hybrid", db: AsyncSession = Depends(get_db)):
+    """Institutional placement readiness telemetry. Supports mode=live (DB only) or mode=hybrid."""
+    live_students, registered_users, live_sessions_count = await _build_live_students(db)
+    live_count = len(live_students)
+
+    if mode == "live":
+        total_enrolled = max(registered_users, live_count)
+        total_runs = live_sessions_count
+        if live_count > 0:
+            avg_readiness = round(sum(s["readiness_score"] for s in live_students) / live_count, 1)
+            avg_eye = round(sum(s["eye_contact"] for s in live_students) / live_count, 1)
+            wpm_list = [s["wpm"] for s in live_students if s["wpm"] > 0]
+            avg_wpm = round(sum(wpm_list) / len(wpm_list), 1) if wpm_list else 0.0
+            avg_fillers = round(sum(s["filler_count"] for s in live_students) / live_count, 1)
+            t1 = sum(1 for s in live_students if s["tier_badge"] == "tier1")
+            t2 = sum(1 for s in live_students if s["tier_badge"] == "core")
+            t3 = sum(1 for s in live_students if s["tier_badge"] == "targeted")
+            t4 = sum(1 for s in live_students if s["tier_badge"] == "critical")
+        else:
+            avg_readiness = 0.0
+            avg_eye = 0.0
+            avg_wpm = 0.0
+            avg_fillers = 0.0
+            t1 = t2 = t3 = t4 = 0
+
+        denom = max(live_count, 1)
+        return {
+            "mode": "live",
+            "college_name": "Campus Pilot Live Telemetry",
+            "institution_tag": "100% Real Registered Database Cohort",
+            "academic_season": "2025–2026 Placement Season",
+            "total_enrolled_candidates": total_enrolled,
+            "total_practice_sessions": total_runs,
+            "college_readiness_index": avg_readiness,
+            "tier1_candidates": t1,
+            "tier1_pct": round((t1 / denom) * 100, 1) if live_count else 0.0,
+            "core_candidates": t2,
+            "core_pct": round((t2 / denom) * 100, 1) if live_count else 0.0,
+            "targeted_candidates": t3,
+            "targeted_pct": round((t3 / denom) * 100, 1) if live_count else 0.0,
+            "critical_candidates": t4,
+            "critical_pct": round((t4 / denom) * 100, 1) if live_count else 0.0,
+            "avg_eye_contact": avg_eye,
+            "avg_wpm": avg_wpm,
+            "avg_filler_rate": avg_fillers,
+            "live_students_active": live_count,
+            "live_sessions_count": live_sessions_count,
+        }
+
+    # Hybrid mode: Demo benchmark cohort + real live database synced on top
+    t1_live = sum(1 for s in live_students if s["tier_badge"] == "tier1")
+    t1_total = 426 + t1_live
+    enrolled_total = 1480 + live_count
     return {
+        "mode": "hybrid",
         "college_name": "Apex Engineering & Technology Institute",
-        "institution_tag": "Autonomous Placement & Communication Intelligence Cell",
+        "institution_tag": "Pilot Cohort Benchmark + Live Database Sync",
         "academic_season": "2025–2026 Placement Season",
-        "total_enrolled_candidates": 1480,
-        "total_practice_sessions": 6840 + real_sessions_count,
+        "total_enrolled_candidates": enrolled_total,
+        "total_practice_sessions": 6840 + live_sessions_count,
         "college_readiness_index": 77.4,
-        "tier1_candidates": 426,
-        "tier1_pct": 28.8,
+        "tier1_candidates": t1_total,
+        "tier1_pct": round((t1_total / enrolled_total) * 100, 1),
         "core_candidates": 824,
-        "core_pct": 55.7,
+        "core_pct": round((824 / enrolled_total) * 100, 1),
         "targeted_candidates": 168,
-        "targeted_pct": 11.3,
+        "targeted_pct": round((168 / enrolled_total) * 100, 1),
         "critical_candidates": 62,
-        "critical_pct": 4.2,
+        "critical_pct": round((62 / enrolled_total) * 100, 1),
         "avg_eye_contact": 73.6,
         "avg_wpm": 142.4,
         "avg_filler_rate": 1.7,
-        "accreditation_naac": "Internal Soft-Skills Benchmark",
-        "accreditation_nba": "Attainment: 82.6%",
-        "live_candidates_active": max(1, real_sessions_count),
+        "live_students_active": live_count,
+        "live_sessions_count": live_sessions_count,
     }
 
 
 @router.get("/api/tpo/heatmap", response_model=List[dict])
-async def get_tpo_heatmap():
-    """Branch-by-branch communication health and diagnostic matrix"""
-    return [
-        {
-            "branch": "CSE",
-            "name": "Computer Science & Engineering",
-            "students_count": 480,
-            "sessions_count": 2420,
-            "readiness_score": 82.6,
-            "eye_contact": 78.4,
-            "wpm": 154.2,
-            "filler_rate": 1.2,
-            "posture": 80.1,
-            "key_strength": "Algorithmic PREP Structuring & Crisp Delivery",
-            "primary_bottleneck": "Rushed Cadence (>160 WPM) during stress rounds",
-            "status": "Recruiter Ready"
-        },
-        {
-            "branch": "IT",
-            "name": "Information Technology",
-            "students_count": 240,
-            "sessions_count": 1180,
-            "readiness_score": 79.8,
-            "eye_contact": 75.2,
-            "wpm": 146.0,
-            "filler_rate": 1.5,
-            "posture": 76.5,
-            "key_strength": "System Architecture Trade-off Articulation",
-            "primary_bottleneck": "Gaze drift during complex technical questions",
-            "status": "Recruiter Ready"
-        },
-        {
-            "branch": "ECE",
-            "name": "Electronics & Communication",
-            "students_count": 320,
-            "sessions_count": 1390,
-            "readiness_score": 74.2,
-            "eye_contact": 71.0,
-            "wpm": 138.5,
-            "filler_rate": 2.1,
-            "posture": 73.0,
-            "key_strength": "Hardware Concept Grounding & Composure",
-            "primary_bottleneck": "Hesitation pauses and filler crutches under pressure",
-            "status": "Core Placement Ready"
-        },
-        {
-            "branch": "ME",
-            "name": "Mechanical Engineering",
-            "students_count": 220,
-            "sessions_count": 820,
-            "readiness_score": 64.6,
-            "eye_contact": 61.2,
-            "wpm": 122.4,
-            "filler_rate": 3.4,
-            "posture": 66.8,
-            "key_strength": "Core Design & Manufacturing Fundamentals",
-            "primary_bottleneck": "Low camera intimacy & deliberate speaking velocity (<125 WPM)",
-            "status": "Targeted Focus Required"
-        },
-        {
-            "branch": "CE",
-            "name": "Civil Engineering",
-            "students_count": 120,
-            "sessions_count": 480,
-            "readiness_score": 66.8,
-            "eye_contact": 64.5,
-            "wpm": 126.0,
-            "filler_rate": 2.9,
-            "posture": 68.2,
-            "key_strength": "Project Planning & Site Scenario Execution",
-            "primary_bottleneck": "Monotone vocal delivery without pitch modulation",
-            "status": "Targeted Focus Required"
-        },
-        {
-            "branch": "MBA",
-            "name": "Management & Analytics",
-            "students_count": 100,
-            "sessions_count": 550,
-            "readiness_score": 84.1,
-            "eye_contact": 82.0,
-            "wpm": 144.5,
-            "filler_rate": 1.0,
-            "posture": 82.4,
-            "key_strength": "Persuasive Executive Cadence & Case Framing",
-            "primary_bottleneck": "Overuse of buzzwords without empirical project metrics",
-            "status": "Recruiter Ready"
-        }
-    ]
+async def get_tpo_heatmap(mode: str = "hybrid", db: AsyncSession = Depends(get_db)):
+    """Branch-by-branch communication health matrix with authentic tier distributions."""
+    live_students, _, _ = await _build_live_students(db)
+
+    if mode == "live":
+        by_branch: Dict[str, List[Dict[str, Any]]] = {}
+        for st in live_students:
+            by_branch.setdefault(st["branch"], []).append(st)
+
+        rows = []
+        for branch_code, b_students in by_branch.items():
+            cnt = len(b_students)
+            scores = [s["readiness_score"] for s in b_students]
+            avg_score = round(sum(scores) / cnt, 1)
+            avg_eye = round(sum(s["eye_contact"] for s in b_students) / cnt, 1)
+            avg_posture = round(sum(s["posture"] for s in b_students) / cnt, 1)
+            wpm_vals = [s["wpm"] for s in b_students if s["wpm"] > 0]
+            avg_wpm = round(sum(wpm_vals) / len(wpm_vals), 1) if wpm_vals else 0.0
+            avg_fill = round(sum(s["filler_count"] for s in b_students) / cnt, 1)
+            total_runs = sum(s["sessions_completed"] for s in b_students)
+            dist = _compute_tier_distribution(avg_score, explicit_scores=scores)
+
+            bottleneck = "Optimal delivery across department"
+            if avg_eye < 65:
+                bottleneck = f"Low camera lens gaze ({avg_eye}% avg)"
+            elif avg_fill > 2.5:
+                bottleneck = f"Frequent verbal fillers ({avg_fill} avg/session)"
+            elif 0 < avg_wpm < 120:
+                bottleneck = f"Slow speaking cadence ({avg_wpm} WPM)"
+            elif avg_wpm > 165:
+                bottleneck = f"Rapid cadence ({avg_wpm} WPM) — pause discipline needed"
+
+            rows.append({
+                "branch": branch_code,
+                "name": BRANCH_FULL_NAMES.get(branch_code, branch_code),
+                "students_count": cnt,
+                "sessions_count": total_runs,
+                "readiness_score": avg_score,
+                "eye_contact": avg_eye,
+                "wpm": avg_wpm,
+                "filler_rate": avg_fill,
+                "posture": avg_posture,
+                "key_strength": "Verified Live Practice Telemetry",
+                "primary_bottleneck": bottleneck,
+                "status": "Recruiter Ready" if avg_score >= 78 else ("Core Placement Ready" if avg_score >= 70 else "Targeted Focus Required"),
+                **dist,
+            })
+        rows.sort(key=lambda x: x["readiness_score"], reverse=True)
+        return rows
+
+    # Hybrid mode: compute distinct distributions per branch + fold live runs
+    live_by_branch: Dict[str, List[Dict[str, Any]]] = {}
+    for st in live_students:
+        live_by_branch.setdefault(st["branch"], []).append(st)
+
+    output = []
+    for base in BASE_BENCHMARK_BRANCHES:
+        item = dict(base)
+        extra = live_by_branch.get(item["branch"], [])
+        if extra:
+            item["students_count"] += len(extra)
+            item["sessions_count"] += sum(s["sessions_completed"] for s in extra)
+        dist = _compute_tier_distribution(item["readiness_score"])
+        item.update(dist)
+        item["status"] = "Recruiter Ready" if item["readiness_score"] >= 78 else ("Core Placement Ready" if item["readiness_score"] >= 70 else "Targeted Focus Required")
+        output.append(item)
+
+    if "GEN" in live_by_branch:
+        gen_list = live_by_branch["GEN"]
+        scores = [s["readiness_score"] for s in gen_list]
+        avg_sc = round(sum(scores) / len(gen_list), 1)
+        output.append({
+            "branch": "GEN",
+            "name": BRANCH_FULL_NAMES["GEN"],
+            "students_count": len(gen_list),
+            "sessions_count": sum(s["sessions_completed"] for s in gen_list),
+            "readiness_score": avg_sc,
+            "eye_contact": round(sum(s["eye_contact"] for s in gen_list) / len(gen_list), 1),
+            "wpm": round(sum(s["wpm"] for s in gen_list) / len(gen_list), 1),
+            "filler_rate": round(sum(s["filler_count"] for s in gen_list) / len(gen_list), 1),
+            "posture": round(sum(s["posture"] for s in gen_list) / len(gen_list), 1),
+            "key_strength": "Live Campus Pilot Cohort",
+            "primary_bottleneck": "Monitor individual trajectories in Directory",
+            "status": "Recruiter Ready" if avg_sc >= 78 else "Core Placement Ready",
+            **_compute_tier_distribution(avg_sc, explicit_scores=scores),
+        })
+
+    output.sort(key=lambda x: x["readiness_score"], reverse=True)
+    return output
 
 
-@router.get("/api/tpo/students", response_model=List[dict])
-async def get_tpo_students(
-    branch: Optional[str] = None,
-    tier: Optional[str] = None,
-    search: Optional[str] = None,
-    db: AsyncSession = Depends(get_db)
-):
-    """Filterable student directory with live database sessions merged with benchmark cohort"""
-    students_list = []
-
-    # Check for real active sessions from DB
-    try:
-        real_sessions = await storage.get_all_sessions(db)
-        if real_sessions:
-            for s in real_sessions[:10]:
-                score = round(s.confidence_score, 1)
-                t_badge = "tier1" if score >= 85 else ("core" if score >= 70 else ("targeted" if score >= 55 else "critical"))
-                t_label = "Tier-1 Recruiter Ready" if score >= 85 else ("Core Placement Ready" if score >= 70 else ("Targeted Practice Needed" if score >= 55 else "Faculty Intervention Required"))
-                
-                students_list.append({
-                    "id": str(s.id),
-                    "name": "Candidate",
-                    "roll_number": f"22CS{str(s.id)[:4].upper()}",
-                    "branch": "CSE",
-                    "branch_full": "Computer Science & Engineering",
-                    "batch": "2026",
-                    "section": "A",
-                    "sessions_completed": 1,
-                    "readiness_score": score,
-                    "eye_contact": round(s.eye_contact_percentage, 1),
-                    "wpm": round(s.words_per_minute, 1),
-                    "filler_count": int(s.filler_words_count),
-                    "tier": t_label,
-                    "tier_badge": t_badge,
-                    "last_session": "Live Session Recorded",
-                    "is_live": True
-                })
-    except Exception as e:
-        print(f"[TPO STUDENTS NOTICE] DB fetch exception: {e}")
-
-    # Append benchmark cohort
-    for st in BENCHMARK_STUDENTS:
-        item = dict(st)
-        item["id"] = f"bench_{st['roll_number']}"
-        item["is_live"] = False
-        students_list.append(item)
-
-    # Apply filters
+def _filter_students(students_list: List[Dict[str, Any]], branch: Optional[str], tier: Optional[str], search: Optional[str]) -> List[Dict[str, Any]]:
     filtered = students_list
     if branch and branch != "all":
         filtered = [s for s in filtered if s["branch"].upper() == branch.upper()]
@@ -969,18 +1263,44 @@ async def get_tpo_students(
         filtered = [s for s in filtered if s["tier_badge"].lower() == tier.lower()]
     if search and search.strip():
         q = search.strip().lower()
-        filtered = [s for s in filtered if q in s["name"].lower() or q in s["roll_number"].lower() or q in s["branch_full"].lower()]
-
+        filtered = [
+            s for s in filtered
+            if q in s["name"].lower() or q in s["roll_number"].lower() or q in s["branch_full"].lower() or (s.get("email") and q in s["email"].lower())
+        ]
     return filtered
 
 
+@router.get("/api/tpo/students", response_model=List[dict])
+async def get_tpo_students(
+    branch: Optional[str] = None,
+    tier: Optional[str] = None,
+    search: Optional[str] = None,
+    mode: str = "hybrid",
+    db: AsyncSession = Depends(get_db)
+):
+    """Filterable candidate directory aggregating real DB users/sessions + optional benchmark."""
+    live_students, _, _ = await _build_live_students(db)
+    combined = list(live_students) if mode == "live" else (list(live_students) + _format_benchmark_students())
+    return _filter_students(combined, branch, tier, search)
+
+
 @router.get("/api/tpo/export-csv")
-async def export_tpo_csv():
-    """Stream official placement readiness dossier CSV for visiting recruiters"""
+async def export_tpo_csv(
+    branch: Optional[str] = None,
+    tier: Optional[str] = None,
+    search: Optional[str] = None,
+    mode: str = "hybrid",
+    db: AsyncSession = Depends(get_db)
+):
+    """Stream official placement readiness dossier CSV including real DB students & active filters."""
+    live_students, _, _ = await _build_live_students(db)
+    combined = list(live_students) if mode == "live" else (list(live_students) + _format_benchmark_students())
+    filtered = _filter_students(combined, branch, tier, search)
+
     output = io.StringIO()
     writer = csv.writer(output)
-    
     writer.writerow([
+        "Data Source",
         "Roll Number",
         "Full Name",
         "Branch",
@@ -990,13 +1310,14 @@ async def export_tpo_csv():
         "Composite Readiness Score (%)",
         "Camera Eye-Contact (%)",
         "Speaking Cadence (WPM)",
-        "Filler Crutches (/min)",
+        "Avg Fillers (/session)",
         "Placement Tier",
-        "NBA PO10 Compliance Status"
+        "NBA PO10 Compliance Status",
     ])
-    
-    for s in BENCHMARK_STUDENTS:
+
+    for s in filtered:
         writer.writerow([
+            "Live Database" if s.get("is_live") else "Pilot Benchmark",
             s["roll_number"],
             s["name"],
             s["branch_full"],
@@ -1008,13 +1329,11 @@ async def export_tpo_csv():
             s["wpm"],
             s["filler_count"],
             s["tier"],
-            "Attained" if s["readiness_score"] >= 70 else "In Progress"
+            "Attained" if s["readiness_score"] >= 70 else "In Progress",
         ])
-        
-    csv_content = output.getvalue()
-    return Response(
-        content=csv_content,
-        media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=VaniDarpan_Placement_Dossier_2026.csv"}
-    )
 
+    return Response(
+        content=output.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=VaniDarpan_Placement_Dossier_2026.csv"},
+    )

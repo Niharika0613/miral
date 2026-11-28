@@ -137,7 +137,7 @@ export default function Home() {
       id: 'practice' as const,
       label: 'Live Practice Studio',
       icon: Video,
-      image: '/images/practice-preview-v3.png',
+      image: '/images/practice-preview-v3.png?v=4',
       badge: 'Real-Time In-Browser Feedback',
       heading: 'Live Eye Gaze, Posture & Transcript Analysis',
       description: 'Practice directly on camera. VaniDarpan calculates your real-time eye gaze percentage, upright posture stability, speaking tempo (WPM), and live speech transcript with 100% in-browser WebAssembly.'

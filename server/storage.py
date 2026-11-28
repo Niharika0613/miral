@@ -150,12 +150,34 @@ class DatabaseStorage:
         )
         return result.scalar_one_or_none()
     
+    async def get_all_users(self, db: AsyncSession) -> List[User]:
+        """Get all registered users for institutional telemetry aggregation."""
+        result = await db.execute(select(User).order_by(desc(User.created_at)))
+        return result.scalars().all()
+
     async def get_user_by_id(self, user_id: str, db: AsyncSession) -> Optional[User]:
         """Get user by ID"""
         result = await db.execute(
             select(User).where(User.id == user_id)
         )
         return result.scalar_one_or_none()
+
+    async def update_user_profile(
+        self,
+        user_id: str,
+        profile_data: Dict[str, Any],
+        db: AsyncSession
+    ) -> Optional[User]:
+        """Update user profile details (name, college, branch, roll_number, track, etc.)."""
+        clean_vals = {k: v for k, v in profile_data.items() if v is not None}
+        if clean_vals:
+            await db.execute(
+                update(User)
+                .where(User.id == user_id)
+                .values(**clean_vals)
+            )
+            await db.commit()
+        return await self.get_user_by_id(user_id, db)
 
     async def update_user_password(
         self,

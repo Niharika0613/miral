@@ -862,7 +862,15 @@ async def polish_session_speech(req: SpeechPolishRequest):
         )
     except Exception as e:
         print(f"Error polishing speech: {e}")
-        return {"polished_version": req.transcript, "key_upgrades": [], "detected_phrases": []}
+        return {
+            "polished_version": req.transcript,
+            "enhanced_response": req.transcript,
+            "key_upgrades": [],
+            "detected_phrases": [],
+            "alternative_words": [],
+            "scenario_power_words": [],
+            "scenario_category": "general",
+        }
 
 
 # ==============================================================================

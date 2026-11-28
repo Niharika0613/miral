@@ -803,18 +803,21 @@ export default function Practice() {
         localImprovements.push(`Replace reflexive sounds (${finalFillerCount} fillers detected) with silent 1-second pauses`);
       }
 
-      if (scenarioLower.includes('hr') || scenarioLower.includes('placement') || scenarioLower.includes('interview')) {
-        localStrengths.push("Professional composure aligned with campus placement expectations");
+      if (/\b(debate|motion|mun|gd|group discussion|rebuttal|extempore)\b/i.test(scenarioLower)) {
+        localStrengths.push("Assertive vocal energy suited for structured debate and group discussion");
+        localImprovements.push("Open with a clear claim, acknowledge counter-views cleanly, and back points with evidence");
+      } else if (/\b(public speaking|keynote|speech|welcoming|assembly|storytelling|elocution)\b/i.test(scenarioLower)) {
+        localStrengths.push("Engaging stage presence oriented toward audience connection");
+        localImprovements.push("Pause for 1 full second before key takeaways and anchor gaze on your closing line");
+      } else if (/\b(pitch|startup|investor|founder|hackathon)\b/i.test(scenarioLower)) {
+        localStrengths.push("Forward-leaning energy suited for pitch presentations");
+        localImprovements.push("State your user pain-point in the first 15 seconds, backed by measurable outcomes");
+      } else if (/\b(hr|placement|interview|behavioral)\b/i.test(scenarioLower)) {
+        localStrengths.push("Composed delivery suited for interview evaluation");
         localImprovements.push("Structure behavioral answers using STAR (Situation -> Task -> Action -> Measurable Result)");
-      } else if (scenarioLower.includes('tech') || scenarioLower.includes('viva') || scenarioLower.includes('defense') || scenarioLower.includes('project')) {
-        localStrengths.push("Demonstrated direct technical focus on project architecture");
-        localImprovements.push("Quantify engineering trade-offs and bottleneck resolutions under load");
-      } else if (scenarioLower.includes('gd') || scenarioLower.includes('discussion') || scenarioLower.includes('debate')) {
-        localStrengths.push("Assertive vocal energy suited for group discussion turn-taking");
-        localImprovements.push("Use diplomatic intervention hooks: 'Building on that perspective, another dimension is...'");
-      } else if (scenarioLower.includes('pitch')) {
-        localStrengths.push("High energy hook suitable for elevator and venture presentations");
-        localImprovements.push("State your customer pain-point in the first 15 seconds, backed by traction numbers");
+      } else if (/\b(viva|capstone|system design|coding|software engineering|architecture)\b/i.test(scenarioLower)) {
+        localStrengths.push("Focused explanation of technical design concepts");
+        localImprovements.push("Quantify engineering trade-offs and system bottlenecks clearly");
       }
 
       const localBackup = {

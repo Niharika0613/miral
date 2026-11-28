@@ -197,6 +197,108 @@ interface AICoachSectionProps {
   };
 }
 
+type ScenarioCategory = 'debate' | 'speaking' | 'pitch' | 'interview' | 'technical' | 'general';
+
+function detectScenarioCategory(topic?: string | null): ScenarioCategory {
+  const lower = (topic || '').toLowerCase();
+  if (/\b(debate|motion|mun|gd|group discussion|roundtable|rebuttal|extempore|panel discussion)\b/.test(lower)) {
+    return 'debate';
+  }
+  if (/\b(keynote|public speaking|speech|welcome|farewell|assembly|elocution|storytelling|presentation|anchor|emcee|toast)\b/.test(lower)) {
+    return 'speaking';
+  }
+  if (/\b(pitch|startup|investor|demo day|founder|sales|client|negotiation)\b/.test(lower)) {
+    return 'pitch';
+  }
+  if (/\b(hr|interview|self-intro|self introduction|placement|behavioral|behavioural|campus)\b/.test(lower)) {
+    return 'interview';
+  }
+  if (/\b(viva|capstone|system design|coding|software engineering|architecture|backend|frontend|technical interview|sde|algorithm)\b/.test(lower)) {
+    return 'technical';
+  }
+  return 'general';
+}
+
+interface ScenarioBenchmarkSpec {
+  trackLabel: string;
+  targetEye: number;
+  targetPosture: number;
+  wpmMin: number;
+  wpmMax: number;
+  maxFillersPerMin: number;
+  targetConfidence: number;
+  rationale: string;
+}
+
+function getScenarioBenchmarks(category: ScenarioCategory, durationSec: number): ScenarioBenchmarkSpec & { maxFillersAllowed: number } {
+  const specs: Record<ScenarioCategory, ScenarioBenchmarkSpec> = {
+    debate: {
+      trackLabel: 'Debate, MUN & Group Discussion',
+      targetEye: 75,
+      targetPosture: 80,
+      wpmMin: 135,
+      wpmMax: 160,
+      maxFillersPerMin: 1.5,
+      targetConfidence: 78,
+      rationale: 'Debates reward persuasive energy (135-160 WPM), unshakeable upright posture, and steady eye contact through rebuttals.',
+    },
+    speaking: {
+      trackLabel: 'Public Speaking, Keynote & Speech',
+      targetEye: 75,
+      targetPosture: 80,
+      wpmMin: 120,
+      wpmMax: 145,
+      maxFillersPerMin: 1.0,
+      targetConfidence: 78,
+      rationale: 'Speeches and stage addresses carry maximum gravitas at 120-145 WPM with intentional 1-second pauses and open stance.',
+    },
+    pitch: {
+      trackLabel: 'Startup Pitch & Persuasion',
+      targetEye: 80,
+      targetPosture: 80,
+      wpmMin: 140,
+      wpmMax: 165,
+      maxFillersPerMin: 1.0,
+      targetConfidence: 82,
+      rationale: 'Short pitches leave zero room for hesitation glitches; strong visual lock (80%+) and crisp pace build instant trust.',
+    },
+    interview: {
+      trackLabel: 'HR, Admissions & Placement Interview',
+      targetEye: 75,
+      targetPosture: 75,
+      wpmMin: 130,
+      wpmMax: 155,
+      maxFillersPerMin: 1.5,
+      targetConfidence: 76,
+      rationale: 'Interviewers evaluate warm conversational clarity (130-155 WPM) paired with consistent webcam lens engagement.',
+    },
+    technical: {
+      trackLabel: 'Technical Viva & Architecture Defense',
+      targetEye: 70,
+      targetPosture: 75,
+      wpmMin: 125,
+      wpmMax: 150,
+      maxFillersPerMin: 1.5,
+      targetConfidence: 76,
+      rationale: 'Complex technical reasoning is clearest at a controlled 125-150 WPM so listeners can follow your trade-offs.',
+    },
+    general: {
+      trackLabel: 'Universal Communication & Fluency',
+      targetEye: 75,
+      targetPosture: 75,
+      wpmMin: 130,
+      wpmMax: 155,
+      maxFillersPerMin: 1.5,
+      targetConfidence: 75,
+      rationale: 'Effective everyday communication balances natural camera connection with calm, filler-light phrasing.',
+    },
+  };
+  const spec = specs[category] || specs.general;
+  const mins = Math.max(0.5, (durationSec || 30) / 60);
+  const maxFillersAllowed = Math.max(1, Math.round(mins * spec.maxFillersPerMin));
+  return { ...spec, maxFillersAllowed };
+}
+
 function AICoachSection({ session, transcriptAnalysis: externalAnalysis }: AICoachSectionProps) {
   const topic = session.topic || 'General Speech Practice';
   const eye = getEyeContact(session);
@@ -213,99 +315,113 @@ function AICoachSection({ session, transcriptAnalysis: externalAnalysis }: AICoa
 
   const storedFillers = getFillers(session);
   const fillers = Math.max(storedFillers, analysis.totalCount);
-  const lowerTopic = topic.toLowerCase();
+  const scenarioCategory = useMemo(() => detectScenarioCategory(topic), [topic]);
+  const scenarioBenchmarks = useMemo(
+    () => getScenarioBenchmarks(scenarioCategory, duration),
+    [scenarioCategory, duration]
+  );
 
   // Scenario Strategic Master Blueprint
   const scenarioBlueprint = useMemo(() => {
-    if (lowerTopic.includes('hr') || lowerTopic.includes('placement') || lowerTopic.includes('interview')) {
+    if (scenarioCategory === 'interview') {
       return {
-        badge: "Campus Placement & Technical HR Track",
-        frameworkTitle: "The 3-Step Self-Introduction Blueprint (Identity → Academic Focus → Value & Fit)",
-        description: "In campus HR rounds, evaluators look for a clear personal identity, concrete academic background, and future ambition delivered with calm authority in under 60 seconds:",
+        badge: "Interview & Personal Introduction Track",
+        frameworkTitle: "Structured Narrative & Evidence Blueprint (Context → Action → Result)",
+        description: "Evaluators in interviews look for clarity, structured storytelling, and calm composure rather than rushed memorized lines:",
         steps: [
-          { label: "1. Clean Greeting & Identity", detail: "Open with exactly one confident greeting ('Good morning') and full name. Never repeat greetings or stutter." },
-          { label: "2. Academic Specialization", detail: "State your degree and core discipline (e.g. 'Bachelor's in Science / Computer Science') with graduation year." },
-          { label: "3. Project & Tech Highlight", detail: "Mention 1 hands-on academic capstone project or core technical strength with tangible results." },
-          { label: "4. Future Value & Ambition", detail: "Close by stating why you are excited to apply your analytical skills to this role." },
+          { label: "1. Clean Opening", detail: "Open with a clear greeting and headline takeaway before diving into details." },
+          { label: "2. Core Background", detail: "State your primary domain, recent milestone, or standout experience concisely." },
+          { label: "3. Concrete Evidence", detail: "Support claims with one real project, achievement, or challenge you navigated." },
+          { label: "4. Forward Purpose", detail: "Close by connecting your strengths cleanly to what comes next." },
         ],
-        goldenPhrase: `"Good morning. My name is [Name]. I have completed my degree in [Specialization], focusing on [Core Subject]. During my academic tenure, I developed [Project], and I am excited to contribute my problem-solving skills to this team."`,
-        executiveTip: "Never open with 'Myself [Name]' or 'My name is hi...'. Maintain an unhurried 130–150 WPM and take a 1-second silent breath between sentences."
+        goldenPhrase: `"My work centers on [Core Area], where I led [Specific Initiative] that achieved [Measurable Result]. That experience prepared me well to contribute to [Next Goal]."`,
+        executiveTip: "Avoid opening with 'Myself [Name]' or trailing off with 'that is it'. Aim for 130–155 WPM and replace filler sounds with 1-second silent pauses."
       };
-    } else if (lowerTopic.includes('tech') || lowerTopic.includes('defense') || lowerTopic.includes('viva') || lowerTopic.includes('project') || lowerTopic.includes('code')) {
+    } else if (scenarioCategory === 'technical') {
       return {
-        badge: "Technical Viva & Capstone Defense Track",
-        frameworkTitle: "Architectural Root-Cause Analysis (RCA) & System Decomposition",
-        description: "Examiners evaluate whether you understand the architectural trade-offs behind your stack, not just whether the code runs. Structure technical defenses using this hierarchy:",
+        badge: "Technical Viva & System Defense Track",
+        frameworkTitle: "Root-Cause Reasoning & Design Trade-Off Framework",
+        description: "Examiners test whether you understand why decisions were made—walk top-down from problem to architecture, trade-offs, and verified outcomes:",
         steps: [
-          { label: "1. Topology First", detail: "Walk from high-level client-server topology down to database schemas before touching code." },
-          { label: "2. Trade-Off Justification", detail: "Explain why you chose your specific database, library, or framework over popular alternatives." },
-          { label: "3. Bottleneck Analysis", detail: "Describe a genuine production challenge or edge-case bug you diagnosed and profiled." },
-          { label: "4. Performance Metrics", detail: "Quantify throughput, query execution time, memory overhead, or bundle size." },
+          { label: "1. System Overview", detail: "Frame the core problem and overall architecture before jumping into low-level code." },
+          { label: "2. Trade-Off Justification", detail: "Explain why your chosen approach or database outperformed realistic alternatives." },
+          { label: "3. Edge-Case & Bottleneck", detail: "Highlight one tricky constraint or bug you uncovered and resolved." },
+          { label: "4. Quantified Impact", detail: "Share concrete latency, reliability, accuracy, or scale metrics." },
         ],
-        goldenPhrase: `"We evaluated SQL vs NoSQL, choosing PostgreSQL for ACID guarantees in transaction processing, optimizing indexing to sustain 250 req/sec under load."`,
-        executiveTip: "Avoid vague phrasing like 'we made a website using database'. State: 'We engineered a full-stack platform with normalized relational schema design and automated unit test coverage'."
+        goldenPhrase: `"We compared SQL vs NoSQL and selected PostgreSQL for transactional consistency, reducing checkout race conditions while sustaining sub-120ms queries under load."`,
+        executiveTip: "Avoid vague statements like 'we used a database because it was easy'. Anchor every choice with a concrete engineering trade-off."
       };
-    } else if (lowerTopic.includes('gd') || lowerTopic.includes('discussion') || lowerTopic.includes('debate') || lowerTopic.includes('panel')) {
+    } else if (scenarioCategory === 'debate') {
       return {
-        badge: "Group Discussion (GD) & Debate Track",
-        frameworkTitle: "Diplomatic Turn-Taking & Consensus Synthesis Framework",
-        description: "In GDs and competitive debate panels, moderators penalize shouting and aggression. Top scores go to speakers who provide structured framing, empirical examples, and synthesize group ideas:",
+        badge: "Debate, MUN & Group Discussion Track",
+        frameworkTitle: "Stance, Claim, Evidence & Rebuttal (SCER) Framework",
+        description: "Great debaters and panelists win audiences with calm logic—not volume. Anchor your stance with clear reasoning, real-world evidence, and diplomatic rebuttal:",
         steps: [
-          { label: "1. Diplomatic Entry", detail: "Never interrupt by saying 'You are wrong'. Use: 'Building on that perspective, another critical angle is...'." },
-          { label: "2. Empirical Anchor", detail: "Cite 1 concrete real-world economic, regulatory, or technological case study to back your claim." },
-          { label: "3. Synthesis Catalyst", detail: "Acknowledge divergent points made by peers to prove active listening before stating your counter." },
-          { label: "4. Collaborative Call", detail: "Invite other participants into the discussion to demonstrate leadership and group facilitation." },
+          { label: "1. Decisive Stance", detail: "State whether you support or oppose the motion within your first two sentences—zero hedging." },
+          { label: "2. Two Crisp Pillars", detail: "Back your motion with 2 distinct pillars (e.g., economic impact + ethical/social cost)." },
+          { label: "3. Real-World Proof", detail: "Ground each claim with a historical example, study, policy precedent, or statistic." },
+          { label: "4. Anticipate Counter", detail: "Preempt the strongest opposing argument respectfully and show why your stance still holds." },
         ],
-        goldenPhrase: `"While I appreciate the economic argument presented by my colleague, industry empirical data suggests [point], prompting us to consider the long-term sustainability impact."`,
-        executiveTip: "Avoid conversational qualifiers like 'in my point of view' or 'I think maybe'. Project conviction with: 'Empirical industry precedent indicates...'."
+        goldenPhrase: `"While advocates point to short-term efficiency gains, real-world precedent shows unchecked disruption widens skill inequality unless paired with deliberate safeguards."`,
+        executiveTip: "Replace hedging phrases like 'I think maybe' or 'in my point of view' with assertive markers such as 'Empirical precedent shows...' or 'Critically, we must weigh...'."
       };
-    } else if (lowerTopic.includes('pitch') || lowerTopic.includes('startup') || lowerTopic.includes('investor')) {
+    } else if (scenarioCategory === 'pitch') {
       return {
-        badge: "Elevator Pitch & Venture Presentation Track",
-        frameworkTitle: "The 15-Second Hook & Unit Economics Traction Framework",
-        description: "Investors and judging panels decide whether to back you within the first 20 seconds. Ditch slow intros and hit them with a clear pain hook and quantifiable market proof:",
+        badge: "Venture Pitch & Persuasion Track",
+        frameworkTitle: "Hook, Pain, Solution & Call-to-Action Framework",
+        description: "Audience and judge attention peaks in the first 15 seconds. Lead with the sharpest problem insight, prove why your approach wins, and close decisively:",
         steps: [
-          { label: "1. Visceral Pain Hook", detail: "Highlight the acute inefficiency or dollar loss experienced by your target customer today." },
-          { label: "2. Unique Moat", detail: "Articulate your proprietary technological or operational advantage that competitors cannot copy." },
-          { label: "3. Validated Traction", detail: "Provide measurable proof: early pilot signups, retention rates, or cost-savings metrics." },
-          { label: "4. Definite Ask", detail: "Close with an explicit call-to-action: capital round, enterprise pilot access, or partnership." },
+          { label: "1. Immediate Hook", detail: "Open with the painful human or market reality before introducing your name or product." },
+          { label: "2. Core Solution", detail: "Explain in one plain sentence how you eliminate that pain better than status quo." },
+          { label: "3. Proof & Traction", detail: "Cite pilot users, measurable time/cost savings, or early momentum." },
+          { label: "4. Clear Call to Action", detail: "Finish with exactly what you want from the listener next." },
         ],
-        goldenPhrase: `"Today, 10M+ Indian engineering graduates struggle with corporate communication, creating a 70% interview dropout rate. We built VaniDarpan—an AI multi-modal coach already piloting across top campuses."`,
-        executiveTip: "Never end a pitch with 'that's all, thank you'. Conclude with a strong forward-looking vision and definitive call to action."
+        goldenPhrase: `"Every year, millions of capable speakers lose opportunities simply because they never get objective feedback on delivery. Our platform fixes that in 60 seconds per session."`,
+        executiveTip: "Never close a pitch with 'that is all, thank you'. Land your final sentence with steady eye gaze and a concrete next step."
       };
     } else {
       return {
-        badge: "Executive Presentation & Keynote Track",
-        frameworkTitle: "The Rule of Three & Rhetorical Pauses Framework",
-        description: "High-impact public speaking commands audience attention by dividing core ideas into three memorable cognitive buckets and pacing them with intentional rhetorical pauses:",
+        badge: "Public Speaking & Storytelling Track",
+        frameworkTitle: "The Rule of Three & Deliberate Pause Framework",
+        description: "Memorable speakers keep audiences locked in by opening with a relatable human hook, organizing points into three clear takeaways, and letting silence create emphasis:",
         steps: [
-          { label: "1. Provocative Opening", detail: "Open with a question, surprising statistic, or real narrative hook before revealing your topic." },
-          { label: "2. The Rule of Three", detail: "Group all supporting arguments into exactly three memorable thematic pillars." },
-          { label: "3. Strategic Pauses", detail: "Pause for 1 full second before each key takeaway to let critical concepts land with weight." },
-          { label: "4. Definitive Synthesis", detail: "Reiterate your core thesis in your closing 20 seconds with steady eye gaze." },
+          { label: "1. Engaging Opening", detail: "Start with a vivid question, brief story, or surprising fact before stating your thesis." },
+          { label: "2. Three Clear Pillars", detail: "Group supporting ideas into 3 simple, memorable points listeners can recall easily." },
+          { label: "3. Breathing Pauses", detail: "Pause for 1 full second before your biggest takeaway so every word carries weight." },
+          { label: "4. Memorable Close", detail: "Echo your opening theme in your final line while maintaining calm eye contact." },
         ],
-        goldenPhrase: `"To achieve scalable communication excellence, we must focus on three core pillars: non-verbal composure, vocal cadence discipline, and precise technical articulation."`,
-        executiveTip: "Replace filler sounds ('um', 'matlab', 'basically') with silent breathing pauses. Silence signals executive authority and unhurried confidence."
+        goldenPhrase: `"True confidence is never the absence of nerves—it is three habits practiced daily: steady presence, unhurried pace, and honest reflection."`,
+        executiveTip: "Replace filler sounds ('um', 'like', 'basically') with a silent breath. Silence makes your voice sound calmer, smarter, and twice as persuasive."
       };
     }
-  }, [lowerTopic]);
+  }, [scenarioCategory]);
 
-  // Multi-Modal Diagnostics
+  // Multi-Modal Diagnostics (100% Scenario-Calibrated — never leaks interview assumptions into debates or speeches)
   const diagnostics = useMemo(() => {
+    const scenarioNameMap: Record<ScenarioCategory, string> = {
+      debate: 'debates and discussions',
+      speaking: 'speeches and presentations',
+      pitch: 'pitches and persuasion talks',
+      interview: 'interviews',
+      technical: 'technical explanations',
+      general: 'speaking sessions',
+    };
+    const scenarioContext = scenarioNameMap[scenarioCategory];
+
     // 1. Visual presence
     let presenceText = "";
     let presenceStatus = "";
-    if (eye >= 80 && posture >= 80) {
-      presenceText = `Exceptional visual engagement on "${topic}". Maintaining ${eye}% camera gaze with upright posture (${posture}%) projects composure, authority, and authenticity.`;
-      presenceStatus = "Authoritative";
-    } else if (eye < 65) {
-      presenceText = `Camera engagement was ${eye}%. During interviews, looking down at your keyboard breaks interpersonal connection. Elevate your webcam to eye level and hold direct gaze with the camera lens.`;
-      presenceStatus = "Gaze Focus Needed";
-    } else if (posture < 65) {
-      presenceText = `Spinal alignment measured at ${posture}%. Slouching compresses the diaphragm, reducing vocal resonance. Keep your chest open and shoulders square.`;
-      presenceStatus = "Posture Alignment";
+    if (eye >= scenarioBenchmarks.targetEye && posture >= scenarioBenchmarks.targetPosture) {
+      presenceText = `Strong visual command on "${topic}". Holding ${eye}% camera gaze (target ${scenarioBenchmarks.targetEye}%+) with ${posture}% upright posture builds immediate listener trust.`;
+      presenceStatus = "On Target";
+    } else if (eye < scenarioBenchmarks.targetEye) {
+      presenceText = `Camera gaze measured at ${eye}% vs the ${scenarioBenchmarks.targetEye}%+ target for ${scenarioContext}. Looking away from notes or down at your desk breaks audience connection—keep notes beside your lens rather than in your lap.`;
+      presenceStatus = "Below Target";
+    } else if (posture < scenarioBenchmarks.targetPosture) {
+      presenceText = `Spinal alignment measured at ${posture}% vs the ${scenarioBenchmarks.targetPosture}%+ target. Slouching restricts breath support and lowers vocal energy; keep shoulders open and balanced.`;
+      presenceStatus = "Posture Adjustment";
     } else {
-      presenceText = `Consistent eye gaze (${eye}%) and upright posture (${posture}%). Continue maintaining this physical anchor during technical queries.`;
+      presenceText = `Balanced visual presence (${eye}% gaze, ${posture}% posture). Push gaze toward ${scenarioBenchmarks.targetEye}%+ on your next run for maximum authority.`;
       presenceStatus = "Composed";
     }
 
@@ -313,17 +429,17 @@ function AICoachSection({ session, transcriptAnalysis: externalAnalysis }: AICoa
     let deliveryText = "";
     let deliveryStatus = "";
     if (wpm === 0) {
-      deliveryText = `No continuous vocal pace detected (0 WPM). Ensure microphone permissions are active and speak audibly during your practice sessions.`;
+      deliveryText = `No continuous vocal pace detected (0 WPM). Confirm microphone access is active and speak clearly near your mic.`;
       deliveryStatus = "Audio Check";
-    } else if (wpm >= 125 && wpm <= 165) {
-      deliveryText = `Measured at an optimal ${wpm} WPM. This rate allows evaluators to process complex arguments comfortably without mental fatigue.`;
+    } else if (wpm >= scenarioBenchmarks.wpmMin && wpm <= scenarioBenchmarks.wpmMax) {
+      deliveryText = `Optimal ${wpm} WPM for ${scenarioContext} (target ${scenarioBenchmarks.wpmMin}–${scenarioBenchmarks.wpmMax} WPM). Listeners can follow your points effortlessly without rushing.`;
       deliveryStatus = "Optimal Pace";
-    } else if (wpm < 125) {
-      deliveryText = `Pacing was measured at ${wpm} WPM (deliberate / hesitant with pauses). In fast-paced interviews and GDs, aim for 130–155 WPM to convey prompt command of the subject.`;
+    } else if (wpm < scenarioBenchmarks.wpmMin) {
+      deliveryText = `Recorded pace was ${wpm} WPM, below the ${scenarioBenchmarks.wpmMin}–${scenarioBenchmarks.wpmMax} WPM sweet spot for ${scenarioContext}. Tighten pauses between phrases to keep momentum strong.`;
       deliveryStatus = "Pacing Boost Needed";
     } else {
-      deliveryText = `Delivery rate was rapid at ${wpm} WPM. High energy is commendable, but insert 1-second silent pauses before key takeaways to ensure arguments sink in.`;
-      deliveryStatus = "Pacing Control";
+      deliveryText = `Recorded pace was rapid at ${wpm} WPM (recommended: ${scenarioBenchmarks.wpmMin}–${scenarioBenchmarks.wpmMax} WPM). Slow down slightly after big claims so key arguments sink in.`;
+      deliveryStatus = "Slightly Fast";
     }
 
     // 3. Articulation & fillers
@@ -333,39 +449,47 @@ function AICoachSection({ session, transcriptAnalysis: externalAnalysis }: AICoa
     const safeDetected = Array.isArray(analysis?.detectedWords) ? analysis.detectedWords : [];
 
     if (wordsCount < 8 || wpm <= 0) {
-      clarityText = `Only ${wordsCount} spoken word(s) were captured (${wpm} WPM). Ensure your microphone picks up clear speech for at least 15 seconds so fillers can be evaluated honestly.`;
+      clarityText = `Only ${wordsCount} spoken word(s) were captured (${wpm} WPM). Speak continuously for 15+ seconds so fluency and fillers can be scored cleanly.`;
       clarityStatus = "Insufficient Audio";
     } else if (fillers === 0) {
-      clarityText = `Zero filler words detected across ${wordsCount} spoken words. Articulation was disciplined and concise.`;
+      clarityText = `Zero filler words detected across ${wordsCount} spoken words (target ceiling: ≤${scenarioBenchmarks.maxFillersAllowed}). Very crisp vocal discipline.`;
       clarityStatus = "Disciplined";
-    } else if (fillers <= 2) {
+    } else if (fillers <= scenarioBenchmarks.maxFillersAllowed) {
       const sample = safeHighlights.slice(0, 2).join(', ');
-      clarityText = `Clean delivery with only ${fillers} minor hesitation phrase(s)${sample ? ` (${sample})` : ''} noted. Keep breathing steadily through explanations.`;
+      clarityText = `Within session limit (${fillers} vs ≤${scenarioBenchmarks.maxFillersAllowed} max)${sample ? `: ${sample}` : ''}. Smooth out those final micro-hesitations with a silent breath.`;
       clarityStatus = "Strong Fluency";
     } else {
       const sample = safeHighlights.slice(0, 3).join(', ');
-      clarityText = `Detected ${fillers} verbal hesitation / repetition moment(s)${sample ? ` (${sample})` : ''}. Replace reflexive pause crutches with an unhurried 1-second silent breath while formulating thoughts.`;
+      clarityText = `Detected ${fillers} filler / hesitation moment(s) (target ≤${scenarioBenchmarks.maxFillersAllowed})${sample ? ` — notably ${sample}` : ''}. Swap each crutch word for a calm 1-second pause.`;
       clarityStatus = "Hesitations Noted";
     }
 
-    // 4. Action drill
+    // 4. Scenario-aware Action drill
     let drillTitle = "";
     let drillDescription = "";
     if (wordsCount < 30 && duration >= 25) {
-      drillTitle = "The 60-Second Answer Expansion Drill";
-      drillDescription = "Re-record your response with 3 distinct sentences: (1) Greeting & Full Name, (2) Degree Specialization & Key Technical Skill, (3) 1 Major Capstone Project and career ambition.";
-    } else if (fillers > 1 || safeDetected.some(d => d && d.type === 'repetition')) {
-      drillTitle = "The 1-Second Breath & Single-Greeting Drill";
-      drillDescription = "Re-record your opening: Take a silent 1-second breath before speaking, deliver exactly ONE crisp 'Good morning, my name is...', with zero repeated greetings or filler sounds.";
-    } else if (eye < 70) {
-      drillTitle = "The Webcam Lens Spotter Drill";
-      drillDescription = "Place a small colored sticker next to your webcam lens. Train your gaze to lock directly onto that point throughout the opening 60 seconds of your response.";
-    } else if (wpm < 125 && wpm > 0) {
-      drillTitle = "Cadence Acceleration Read-Aloud";
-      drillDescription = "Read your introduction aloud at a crisp 140 WPM pace, minimizing pauses between clauses to build fluid speaking momentum.";
+      if (scenarioCategory === 'debate') {
+        drillTitle = "The 3-Sentence Stance & Proof Drill";
+        drillDescription = `Re-record your point on "${topic}" using 3 tight sentences: (1) Clear Stance on the motion, (2) Real-world Example/Data point, (3) Why the counter-side misses the bigger risk.`;
+      } else if (scenarioCategory === 'interview') {
+        drillTitle = "The 60-Second Structured Story Drill";
+        drillDescription = "Re-record using Context → Action → Measurable Outcome in 3 clear sentences without wandering into filler phrases.";
+      } else {
+        drillTitle = "The 3-Point Idea Expansion Drill";
+        drillDescription = `Speak for 45+ seconds on "${topic}" with an opening hook, two concrete supporting examples, and one confident closing takeaway.`;
+      }
+    } else if (fillers > scenarioBenchmarks.maxFillersAllowed || safeDetected.some(d => d && d.type === 'repetition')) {
+      drillTitle = "The Silent-Pause Replacement Drill";
+      drillDescription = `Re-record your first 30 seconds on "${topic}": every time your brain wants to say "like", "basically", or "um", close your lips for 1 silent second before delivering the next phrase.`;
+    } else if (eye < scenarioBenchmarks.targetEye) {
+      drillTitle = "The Lens-Anchor Focus Drill";
+      drillDescription = `Place a small sticky note right beside your camera lens with 3 keyword bullets (not full sentences). Lock at least ${scenarioBenchmarks.targetEye}%+ gaze directly onto the lens throughout.`;
+    } else if (wpm < scenarioBenchmarks.wpmMin && wpm > 0) {
+      drillTitle = `Target-${scenarioBenchmarks.wpmMin} WPM Momentum Drill`;
+      drillDescription = `Read your enhanced version aloud smoothly at ${scenarioBenchmarks.wpmMin}–${scenarioBenchmarks.wpmMax} WPM, connecting clauses cleanly without mid-sentence stalls.`;
     } else {
       drillTitle = "The High-Impact Closer Drill";
-      drillDescription = "Deliver your concluding statement with an upright posture and a direct call-to-action or career vision statement.";
+      drillDescription = `Deliver your final 2 sentences on "${topic}" with upright posture (${scenarioBenchmarks.targetPosture}%+) and a crisp closing statement instead of trailing off.`;
     }
 
     return {
@@ -374,7 +498,7 @@ function AICoachSection({ session, transcriptAnalysis: externalAnalysis }: AICoa
       clarity: { title: "Articulation & Hesitation Control", text: clarityText, status: clarityStatus },
       drill: { title: drillTitle, description: drillDescription }
     };
-  }, [topic, eye, posture, wpm, fillers, wordsCount, duration, analysis]);
+  }, [topic, eye, posture, wpm, fillers, wordsCount, duration, analysis, scenarioCategory, scenarioBenchmarks]);
 
   // Strictly data-driven Strengths from real session AI output + verified telemetry
   const strengthsList = useMemo(() => {
@@ -584,104 +708,388 @@ function AICoachSection({ session, transcriptAnalysis: externalAnalysis }: AICoa
   );
 }
 
-// Executive Competency Rubric (Delivery Readiness Matrix)
-function ExecutiveCompetencyRubric({ session }: { session: Session }) {
+// Scenario-Calibrated Required Benchmarks vs Recorded Performance
+function SessionBenchmarksCard({ session, transcriptAnalysis }: { session: Session; transcriptAnalysis: ReturnType<typeof detectFillersAndHesitations> }) {
+  const topic = session.topic || 'General Practice Session';
+  const duration = getDuration(session);
+  const category = detectScenarioCategory(topic);
+  const bench = getScenarioBenchmarks(category, duration);
+
   const eye = getEyeContact(session);
   const posture = getPosture(session);
   const wpm = getWpm(session);
-  const fillers = getFillers(session);
+  const fillers = Math.max(getFillers(session), transcriptAnalysis.totalCount);
   const confidence = getConfidence(session);
 
-  // WPM pacing health
-  const pacingScore = Math.max(30, Math.min(100, Math.round(100 - Math.abs(145 - wpm) * 1.5)));
-  // Filler economy score
-  const articulationScore = Math.max(30, Math.min(100, Math.round(100 - fillers * 12)));
+  const wpmInBand = wpm >= bench.wpmMin && wpm <= bench.wpmMax;
+  const wpmGapLabel =
+    wpm === 0
+      ? 'No speech captured'
+      : wpmInBand
+      ? 'Within ideal band'
+      : wpm < bench.wpmMin
+      ? `+${bench.wpmMin - wpm} WPM needed`
+      : `-${wpm - bench.wpmMax} WPM slow down`;
+  const wpmProgress =
+    wpm === 0
+      ? 0
+      : wpmInBand
+      ? 100
+      : Math.max(15, Math.min(95, Math.round(100 - Math.min(Math.abs(wpm - bench.wpmMin), Math.abs(wpm - bench.wpmMax)) * 1.4)));
+
+  const fillersOk = fillers <= bench.maxFillersAllowed;
+  const fillerGapLabel = fillersOk
+    ? fillers === 0
+      ? 'Zero fillers — elite'
+      : `Within ≤${bench.maxFillersAllowed} ceiling`
+    : `${fillers - bench.maxFillersAllowed} over session limit`;
+  const fillerProgress = fillersOk
+    ? 100
+    : Math.max(15, Math.round(100 - (fillers - bench.maxFillersAllowed) * 16));
+
+  const eyeOk = eye >= bench.targetEye;
+  const postureOk = posture >= bench.targetPosture;
+  const confOk = confidence >= bench.targetConfidence;
+
+  const benchmarkRows = [
+    {
+      label: 'Eye Contact Focus',
+      recorded: `${eye}%`,
+      required: `${bench.targetEye}%+`,
+      ok: eyeOk,
+      gap: eyeOk ? `+${eye - bench.targetEye}% above target` : `+${bench.targetEye - eye}% needed`,
+      pct: Math.min(100, Math.round((eye / bench.targetEye) * 100)),
+      tip: eyeOk ? 'Solid camera lock for this format.' : 'Keep eyes lifted on camera lens rather than notes.',
+    },
+    {
+      label: 'Speaking Pace (WPM)',
+      recorded: `${wpm} WPM`,
+      required: `${bench.wpmMin}–${bench.wpmMax} WPM`,
+      ok: wpmInBand,
+      gap: wpmGapLabel,
+      pct: wpmProgress,
+      tip: wpmInBand ? 'Clean vocal rhythm for audience comprehension.' : wpm < bench.wpmMin ? 'Trim long pauses between ideas to boost pace.' : 'Pause 1s after key claims for emphasis.',
+    },
+    {
+      label: 'Postural Alignment',
+      recorded: `${posture}%`,
+      required: `${bench.targetPosture}%+`,
+      ok: postureOk,
+      gap: postureOk ? `+${posture - bench.targetPosture}% above target` : `+${bench.targetPosture - posture}% needed`,
+      pct: Math.min(100, Math.round((posture / bench.targetPosture) * 100)),
+      tip: postureOk ? 'Upright frame supported steady projection.' : 'Keep shoulders square and camera at eye level.',
+    },
+    {
+      label: 'Hesitation Ceiling',
+      recorded: `${fillers} fillers`,
+      required: `≤ ${bench.maxFillersAllowed} allowed`,
+      ok: fillersOk,
+      gap: fillerGapLabel,
+      pct: fillerProgress,
+      tip: fillersOk ? 'Clean verbal control within limit.' : 'Replace filler words with a silent 1-second breath.',
+    },
+  ];
+
+  const metCount = benchmarkRows.filter((r) => r.ok).length;
 
   return (
-    <Card className="border border-white/[0.08] bg-[#090D1A]/80 backdrop-blur-xl rounded-xl shadow-xs overflow-hidden">
-      <CardHeader className="border-b border-white/[0.06] p-4 sm:p-5 pb-3 bg-white/[0.01]">
+    <Card className="border border-white/[0.08] bg-[#090D1A]/85 backdrop-blur-xl rounded-xl shadow-xs overflow-hidden">
+      <CardHeader className="border-b border-white/[0.06] p-4 sm:p-5 pb-3 bg-white/[0.02]">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <BarChart3 className="h-4 w-4 text-indigo-400" />
-            <CardTitle className="text-xs font-bold uppercase tracking-wider text-white">
-              Executive Communication Competency Rubric
-            </CardTitle>
+            <BarChart3 className="h-4 w-4 text-indigo-400 shrink-0" />
+            <div>
+              <CardTitle className="text-xs font-bold uppercase tracking-wider text-white">
+                Required Target vs Recorded Session Benchmarks
+              </CardTitle>
+              <CardDescription className="text-[11px] text-slate-400 mt-0.5">
+                Calibrated specifically for <span className="text-indigo-300 font-semibold">{bench.trackLabel}</span> ({Math.max(1, duration)}s session)
+              </CardDescription>
+            </div>
           </div>
-          <Badge variant="outline" className="text-[10px] text-indigo-300 border-indigo-500/30 bg-indigo-500/10 py-0.5 px-2 font-semibold w-fit">
-            Corporate Hiring Benchmark
+          <div className="flex items-center gap-2">
+            <Badge
+              variant="outline"
+              className={`text-[10px] py-0.5 px-2.5 font-semibold ${
+                confOk
+                  ? 'border-emerald-500/40 text-emerald-300 bg-emerald-500/10'
+                  : 'border-amber-500/40 text-amber-300 bg-amber-500/10'
+              }`}
+            >
+              Confidence {confidence}/100 vs {bench.targetConfidence}+ target • {metCount}/4 Targets Met
+            </Badge>
+          </div>
+        </div>
+      </CardHeader>
+      <CardContent className="p-4 sm:p-5 space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+          {benchmarkRows.map((row) => (
+            <div key={row.label} className="p-3.5 rounded-lg bg-white/[0.02] border border-white/[0.07] space-y-2.5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] text-slate-300 font-semibold">{row.label}</span>
+                <span
+                  className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                    row.ok ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'
+                  }`}
+                >
+                  {row.ok ? 'Target Met' : 'Gap'}
+                </span>
+              </div>
+
+              <div className="flex items-baseline justify-between border-b border-white/[0.06] pb-2">
+                <div>
+                  <span className="text-[9px] uppercase tracking-wider text-slate-500 block">Recorded</span>
+                  <span className="text-base font-bold text-white font-mono">{row.recorded}</span>
+                </div>
+                <div className="text-right">
+                  <span className="text-[9px] uppercase tracking-wider text-slate-500 block">Required</span>
+                  <span className="text-xs font-bold text-indigo-300 font-mono">{row.required}</span>
+                </div>
+              </div>
+
+              <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all ${row.ok ? 'bg-emerald-400' : 'bg-amber-400'}`}
+                  style={{ width: `${row.pct}%` }}
+                />
+              </div>
+
+              <div className="space-y-0.5">
+                <span className={`text-[10px] font-semibold block ${row.ok ? 'text-emerald-400' : 'text-amber-300'}`}>
+                  {row.gap}
+                </span>
+                <span className="text-[10px] text-slate-400 block leading-snug">{row.tip}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+        <p className="text-[11px] text-slate-400 bg-white/[0.02] border border-white/[0.05] rounded-lg px-3 py-2">
+          <strong className="text-slate-200">Why these targets matter here:</strong> {bench.rationale}
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
+
+// Deep Telemetry Signals Other Apps Don't Compute (100% Real Data-Derived — Zero Fabricated Scores)
+function DeepCommunicationSignalsCard({
+  session,
+  transcriptAnalysis,
+}: {
+  session: Session;
+  transcriptAnalysis: ReturnType<typeof detectFillersAndHesitations>;
+}) {
+  const transcript = (session.transcript || '').trim();
+  const fillers = Math.max(getFillers(session), transcriptAnalysis.totalCount);
+  const rawEyeTimeline: Array<{ hasEyeContact?: boolean; gazeScore?: number }> = Array.isArray((session as any)?.eyeContactData)
+    ? (session as any).eyeContactData
+    : Array.isArray((session as any)?.eye_contact_data)
+    ? (session as any).eye_contact_data
+    : [];
+  const rawPostureTimeline: Array<{ posture?: number }> = Array.isArray((session as any)?.postureData)
+    ? (session as any).postureData
+    : Array.isArray((session as any)?.posture_data)
+    ? (session as any).posture_data
+    : [];
+
+  const signals = useMemo(() => {
+    // 1. First-Half vs Second-Half Gaze Endurance & Unbroken Streak
+    let gazeTitle = 'Needs Longer Camera Window';
+    let gazeDetail = 'Record 15+ seconds on camera to unlock first-half vs second-half attention drift.';
+    let gazeBadge = 'Insufficient Timeline';
+
+    if (rawEyeTimeline.length >= 4) {
+      const mid = Math.floor(rawEyeTimeline.length / 2);
+      const halfRatio = (slice: typeof rawEyeTimeline) => {
+        if (!slice.length) return 0;
+        const hits = slice.filter((d) => d?.hasEyeContact === true || (typeof d?.gazeScore === 'number' && d.gazeScore >= 60)).length;
+        return Math.round((hits / slice.length) * 100);
+      };
+      const firstHalf = halfRatio(rawEyeTimeline.slice(0, mid));
+      const secondHalf = halfRatio(rawEyeTimeline.slice(mid));
+      const delta = secondHalf - firstHalf;
+
+      let bestStreak = 0;
+      let curStreak = 0;
+      for (const pt of rawEyeTimeline) {
+        if (pt?.hasEyeContact === true || (typeof pt?.gazeScore === 'number' && pt.gazeScore >= 60)) {
+          curStreak += 1;
+          if (curStreak > bestStreak) bestStreak = curStreak;
+        } else {
+          curStreak = 0;
+        }
+      }
+      const streakPct = Math.round((bestStreak / rawEyeTimeline.length) * 100);
+
+      gazeTitle = `${firstHalf}% → ${secondHalf}% Gaze Shift`;
+      gazeBadge = delta >= 5 ? `+${delta}% Finisher` : delta <= -10 ? `${delta}% Fatigue Drift` : 'Steady Focus';
+      gazeDetail = `Longest unbroken lens lock spanned ${streakPct}% of captured frames (${bestStreak}/${rawEyeTimeline.length}). ${
+        delta <= -10
+          ? 'Attention dipped in the second half—stay locked through your closing sentences.'
+          : delta >= 5
+          ? 'You warmed up cleanly and finished stronger on camera than you started.'
+          : 'Maintained balanced focus across opening and closing halves.'
+      }`;
+    }
+
+    // 2. Lexical Diversity & Repeated Word Exposure
+    const cleanedWords = transcript
+      .toLowerCase()
+      .replace(/[^a-z0-9\u0900-\u097F\s']/gi, ' ')
+      .split(/\s+/)
+      .filter(Boolean);
+    const totalWords = cleanedWords.length;
+    const uniqueWords = new Set(cleanedWords).size;
+    const diversityPct = totalWords > 0 ? Math.round((uniqueWords / totalWords) * 100) : 0;
+
+    const stopWords = new Set([
+      'the', 'is', 'a', 'an', 'and', 'or', 'of', 'to', 'in', 'on', 'at', 'for', 'with', 'that', 'this', 'it', 'we',
+      'i', 'my', 'you', 'your', 'are', 'was', 'were', 'be', 'been', 'have', 'has', 'had', 'not', 'but', 'as', 'by',
+      'from', 'they', 'their', 'our', 'will', 'can', 'so', 'do', 'does', 'did', 'very', 'more', 'all', 'about', 'into',
+    ]);
+    const freq: Record<string, number> = {};
+    for (const w of cleanedWords) {
+      if (w.length >= 4 && !stopWords.has(w)) {
+        freq[w] = (freq[w] || 0) + 1;
+      }
+    }
+    const topRepeated = Object.entries(freq)
+      .filter(([, c]) => c >= 2)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 2);
+
+    const vocabTitle = totalWords >= 5 ? `${diversityPct}% Lexical Richness` : 'Low Word Sample';
+    const vocabBadge = totalWords >= 12 ? (diversityPct >= 70 ? 'Rich Vocabulary' : diversityPct >= 55 ? 'Balanced' : 'Repetitive') : 'Speak 15s+';
+    const vocabDetail =
+      totalWords < 5
+        ? 'Speak a full thought aloud to measure unique vocabulary variety vs repetitive words.'
+        : `${uniqueWords} distinct words across ${totalWords} spoken words.${
+            topRepeated.length > 0
+              ? ` Most repeated content word${topRepeated.length > 1 ? 's' : ''}: ${topRepeated.map(([w, c]) => `"${w}" (${c}x)`).join(', ')}—vary with stronger synonyms below.`
+              : ' Zero over-repeated content words spotted.'
+          }`;
+
+    // 3. Logical Signposting & Persuasion Connectors
+    const connectors = [
+      'because', 'therefore', 'however', 'firstly', 'secondly', 'thirdly', 'finally', 'furthermore', 'moreover',
+      'for example', 'for instance', 'on the other hand', 'in contrast', 'whereas', 'consequently', 'as a result',
+      'although', 'despite', 'specifically', 'ultimately', 'in conclusion', 'to summarize', 'while', 'since',
+      'kyunki', 'isliye', 'lekin', 'jabki', 'udaharana',
+    ];
+    const lowerText = transcript.toLowerCase();
+    const matchedConnectors = connectors.filter((c) => {
+      const esc = c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return new RegExp(`\\b${esc}\\b`, 'i').test(lowerText);
+    });
+
+    const structureTitle = `${matchedConnectors.length} Reasoning Marker${matchedConnectors.length === 1 ? '' : 's'}`;
+    const structureBadge = matchedConnectors.length >= 3 ? 'Structured Flow' : matchedConnectors.length >= 1 ? 'Moderate Links' : 'Flat Transitions';
+    const structureDetail =
+      totalWords < 8
+        ? 'Needs at least one full spoken sentence to trace logical transitions.'
+        : matchedConnectors.length > 0
+        ? `Used clear logic transitions (${matchedConnectors.slice(0, 4).join(', ')}) helping listeners follow cause-and-effect.`
+        : `Zero argument connectors detected ("because", "however", "for example"). Adding explicit signposts doubles clarity and persuasiveness.`;
+
+    // 4. Clean Words-per-Hesitation & Posture Sway Check
+    const wordsPerHesitation = totalWords > 0 ? Math.round(totalWords / Math.max(1, fillers)) : 0;
+    const stablePosturePct =
+      rawPostureTimeline.length >= 4
+        ? Math.round((rawPostureTimeline.filter((pt) => (pt?.posture ?? 0) >= 75).length / rawPostureTimeline.length) * 100)
+        : null;
+
+    const fluencyTitle =
+      totalWords < 5
+        ? 'Insufficient Speech'
+        : fillers === 0
+        ? `${totalWords} Clean Words Run`
+        : `1 Filler Every ${wordsPerHesitation} Words`;
+    const fluencyBadge =
+      totalWords < 5
+        ? 'Record More Audio'
+        : fillers === 0 || wordsPerHesitation >= 25
+        ? 'High Continuity'
+        : 'Interrupted Flow';
+    const fluencyDetail =
+      totalWords < 5
+        ? 'Capture a 20+ word response to compute interruption frequency.'
+        : `${
+            fillers === 0
+              ? `All ${totalWords} spoken words were delivered without verbal crutches.`
+              : `Your average clean burst lasted ${wordsPerHesitation} words before a filler/pause crutch occurred.`
+          }${
+            stablePosturePct !== null
+              ? ` Upright torso held steady across ${stablePosturePct}% of recorded camera frames.`
+              : ''
+          }`;
+
+    return [
+      {
+        name: 'First-Half vs Finisher Gaze Drift',
+        icon: 'eye',
+        value: gazeTitle,
+        badge: gazeBadge,
+        detail: gazeDetail,
+      },
+      {
+        name: 'Vocabulary Diversity & Word Loops',
+        icon: 'book',
+        value: vocabTitle,
+        badge: vocabBadge,
+        detail: vocabDetail,
+      },
+      {
+        name: 'Argument Signposting & Logic Flow',
+        icon: 'compass',
+        value: structureTitle,
+        badge: structureBadge,
+        detail: structureDetail,
+      },
+      {
+        name: 'Clean Burst Continuity & Stability',
+        icon: 'zap',
+        value: fluencyTitle,
+        badge: fluencyBadge,
+        detail: fluencyDetail,
+      },
+    ];
+  }, [transcript, fillers, rawEyeTimeline, rawPostureTimeline]);
+
+  return (
+    <Card className="border border-border/60 bg-card shadow-xs overflow-hidden">
+      <CardHeader className="border-b border-border/40 p-4 sm:p-5 pb-3 bg-muted/20">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Compass className="h-4 w-4 text-primary shrink-0" />
+            <div>
+              <CardTitle className="text-xs font-bold uppercase tracking-wider text-foreground">
+                Deep Delivery Intelligence (Beyond Basic Scores)
+              </CardTitle>
+              <CardDescription className="text-[11px] text-muted-foreground mt-0.5">
+                Granular signals computed directly from your session timeline & transcript — no generic estimates
+              </CardDescription>
+            </div>
+          </div>
+          <Badge variant="outline" className="text-[10px] border-primary/30 text-primary bg-primary/5 font-semibold w-fit">
+            100% Telemetry Computed
           </Badge>
         </div>
       </CardHeader>
-      <CardContent className="p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        
-        {/* Metric 1: Visual Gaze Focus */}
-        <div className="p-3.5 rounded-lg bg-white/[0.02] border border-white/[0.06] space-y-2">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-slate-400 font-medium">Visual Camera Intimacy</span>
-            <span className="font-bold text-white font-mono">{eye}%</span>
+      <CardContent className="p-4 sm:p-5 grid grid-cols-1 md:grid-cols-2 gap-3.5">
+        {signals.map((sig) => (
+          <div key={sig.name} className="p-4 rounded-xl bg-muted/25 border border-border/50 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                {sig.name}
+              </span>
+              <Badge variant="secondary" className="text-[10px] font-semibold">
+                {sig.badge}
+              </Badge>
+            </div>
+            <div className="text-base font-bold text-foreground">{sig.value}</div>
+            <p className="text-xs text-muted-foreground leading-relaxed">{sig.detail}</p>
           </div>
-          <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
-            <div 
-              className={`h-full rounded-full transition-all ${eye >= 75 ? 'bg-emerald-400' : (eye >= 65 ? 'bg-indigo-400' : 'bg-amber-400')}`}
-              style={{ width: `${eye}%` }}
-            />
-          </div>
-          <span className="text-[10px] text-slate-500 block">
-            {eye >= 75 ? 'Direct Executive Gaze' : 'Gaze Shift Identified'}
-          </span>
-        </div>
-
-        {/* Metric 2: Cadence Velocity */}
-        <div className="p-3.5 rounded-lg bg-white/[0.02] border border-white/[0.06] space-y-2">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-slate-400 font-medium">Speaking Cadence</span>
-            <span className="font-bold text-white font-mono">{wpm} WPM</span>
-          </div>
-          <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
-            <div 
-              className={`h-full rounded-full transition-all ${pacingScore >= 75 ? 'bg-emerald-400' : (pacingScore >= 60 ? 'bg-indigo-400' : 'bg-amber-400')}`}
-              style={{ width: `${pacingScore}%` }}
-            />
-          </div>
-          <span className="text-[10px] text-slate-500 block">
-            {wpm >= 130 && wpm <= 155 ? 'Optimal Executive Pacing' : (wpm > 155 ? 'High-Velocity Delivery' : 'Deliberate Cadence')}
-          </span>
-        </div>
-
-        {/* Metric 3: Verbal Economy */}
-        <div className="p-3.5 rounded-lg bg-white/[0.02] border border-white/[0.06] space-y-2">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-slate-400 font-medium">Verbal Discipline</span>
-            <span className="font-bold text-white font-mono">{articulationScore}%</span>
-          </div>
-          <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
-            <div 
-              className={`h-full rounded-full transition-all ${articulationScore >= 80 ? 'bg-emerald-400' : (articulationScore >= 65 ? 'bg-indigo-400' : 'bg-amber-400')}`}
-              style={{ width: `${articulationScore}%` }}
-            />
-          </div>
-          <span className="text-[10px] text-slate-500 block">
-            {fillers === 0 ? 'Zero Hesitation Crutches' : `${fillers} Pause Sound(s) Logged`}
-          </span>
-        </div>
-
-        {/* Metric 4: Physical Composure */}
-        <div className="p-3.5 rounded-lg bg-white/[0.02] border border-white/[0.06] space-y-2">
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-slate-400 font-medium">Postural Alignment</span>
-            <span className="font-bold text-white font-mono">{posture}%</span>
-          </div>
-          <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
-            <div 
-              className={`h-full rounded-full transition-all ${posture >= 75 ? 'bg-emerald-400' : (posture >= 65 ? 'bg-indigo-400' : 'bg-amber-400')}`}
-              style={{ width: `${posture}%` }}
-            />
-          </div>
-          <span className="text-[10px] text-slate-500 block">
-            {posture >= 75 ? 'Stable Torso Alignment' : 'Thoracic Calibration Advised'}
-          </span>
-        </div>
-
+        ))}
       </CardContent>
     </Card>
   );
@@ -693,16 +1101,153 @@ interface DetectedPhraseItem {
   reason: string;
 }
 
+interface AlternativeWordItem {
+  weak: string;
+  alternatives: string[];
+  reason: string;
+}
+
+interface ScenarioPowerWordItem {
+  phrase: string;
+  use: string;
+}
+
+const WEAK_WORD_DICTIONARY: Array<{
+  pattern: RegExp;
+  weak: string;
+  alternatives: string[];
+  reason: string;
+}> = [
+  {
+    pattern: /\bbasically\b/i,
+    weak: 'basically',
+    alternatives: ['fundamentally', 'at its core', 'primarily'],
+    reason: 'Removes casual hedging and frames your point with intellectual weight.',
+  },
+  {
+    pattern: /\bactually\b/i,
+    weak: 'actually',
+    alternatives: ['in reality', 'evidence shows', 'importantly'],
+    reason: 'Turns a reflexive filler into a clear evidentiary transition.',
+  },
+  {
+    pattern: /\bgood\b/i,
+    weak: 'good',
+    alternatives: ['compelling', 'substantial', 'effective'],
+    reason: 'Conveys precision and mature vocabulary in both speeches and interviews.',
+  },
+  {
+    pattern: /\bbad\b/i,
+    weak: 'bad',
+    alternatives: ['detrimental', 'counterproductive', 'flawed'],
+    reason: 'Analytical terms sound far stronger than binary labels like "good/bad".',
+  },
+  {
+    pattern: /\bbig\b/i,
+    weak: 'big',
+    alternatives: ['significant', 'transformative', 'large-scale'],
+    reason: 'Elevates scale descriptions with clear executive impact.',
+  },
+  {
+    pattern: /\bthings?\b/i,
+    weak: 'thing / things',
+    alternatives: ['factors', 'mechanisms', 'outcomes'],
+    reason: 'Specific nouns eliminate vagueness and sharpen listener clarity.',
+  },
+  {
+    pattern: /\bi think\b/i,
+    weak: 'I think',
+    alternatives: ['evidence indicates', 'I contend', 'from this perspective'],
+    reason: 'Projects conviction in debates and confidence in answers.',
+  },
+  {
+    pattern: /\bhelp(s|ed|ing)?\b/i,
+    weak: 'help',
+    alternatives: ['empower', 'accelerate', 'enable'],
+    reason: 'Active verbs elevate agency and impact.',
+  },
+  {
+    pattern: /\bimportant\b/i,
+    weak: 'important',
+    alternatives: ['pivotal', 'critical', 'indispensable'],
+    reason: 'Signals priority and sharper analytical nuance.',
+  },
+  {
+    pattern: /\bproblem(s)?\b/i,
+    weak: 'problem',
+    alternatives: ['bottleneck', 'structural challenge', 'constraint'],
+    reason: 'Frames issues constructively so your solution sounds stronger.',
+  },
+  {
+    pattern: /\bvery\b/i,
+    weak: 'very',
+    alternatives: ['remarkably', 'profoundly', 'distinctly'],
+    reason: 'Cutting "very" with one vivid adverb makes sentences tighter.',
+  },
+  {
+    pattern: /\bmake(s|ing)?\b/i,
+    weak: 'make / made',
+    alternatives: ['built', 'engineered', 'established'],
+    reason: 'Action-specific verbs elevate ownership and craft.',
+  },
+];
+
+const FALLBACK_POWER_WORDS: Record<ScenarioCategory, ScenarioPowerWordItem[]> = {
+  debate: [
+    { phrase: 'Empirical precedent shows…', use: 'Ground a claim in real history or policy evidence' },
+    { phrase: 'The deeper trade-off here is…', use: 'Reframe complex motion beyond black-and-white' },
+    { phrase: 'While critics raise valid concerns…', use: 'Acknowledge counter-arguments with maturity' },
+    { phrase: 'Long-term equity outweighs short-term speed', use: 'Anchor ethical or social closing impact' },
+  ],
+  interview: [
+    { phrase: 'The core bottleneck was…', use: 'Show structured root-cause diagnosis' },
+    { phrase: 'I took ownership of… and delivered…', use: 'Prove accountability and measurable outcome' },
+    { phrase: 'We weighed the trade-off between…', use: 'Highlight thoughtful decision-making' },
+    { phrase: 'That shaped how I approach…', use: 'Connect past learning to future value' },
+  ],
+  pitch: [
+    { phrase: 'The acute gap today is…', use: 'Hook listeners immediately with urgency' },
+    { phrase: 'Validated across early pilots…', use: 'Back vision with tangible traction proof' },
+    { phrase: 'Our defensible advantage is…', use: 'Separate your idea cleanly from alternatives' },
+    { phrase: 'Over the next milestone…', use: 'Close with crisp roadmap certainty' },
+  ],
+  technical: [
+    { phrase: 'To prevent single points of failure…', use: 'Demonstrate reliability-first thinking' },
+    { phrase: 'We profiled latency and reduced…', use: 'Prove empirical engineering over guesswork' },
+    { phrase: 'At higher concurrency, the constraint shifts to…', use: 'Show scalability foresight' },
+    { phrase: 'Because consistency mattered more than…', use: 'Defend database/architecture choices cleanly' },
+  ],
+  speaking: [
+    { phrase: 'Pause and consider what shifts when…', use: 'Pull every listener into reflection' },
+    { phrase: 'Three habits define this shift…', use: 'Give audiences an unforgettable Rule-of-Three' },
+    { phrase: 'Beyond surface metrics lies…', use: 'Elevate ordinary talks into memorable insight' },
+    { phrase: 'Let that define our next step', use: 'Deliver a resolute, uplifting closing line' },
+  ],
+  general: [
+    { phrase: 'To frame this clearly…', use: 'Organize ideas before speaking fast' },
+    { phrase: 'What stands out in practice is…', use: 'Shift smoothly into concrete examples' },
+    { phrase: 'Consequently, the stronger path is…', use: 'Connect cause and effect with clarity' },
+    { phrase: 'Bringing these points together…', use: 'Signal a clean, confident finish' },
+  ],
+};
+
 function ExecutiveSpeechPolisherSection({ transcript, topic, language }: { transcript: string; topic?: string; language?: string }) {
-  const [copied, setCopied] = useState(false);
+  const [copiedClean, setCopiedClean] = useState(false);
+  const [copiedEnhanced, setCopiedEnhanced] = useState(false);
   const [isPolishing, setIsPolishing] = useState(false);
   const [aiPolished, setAiPolished] = useState<{
     polished_version: string;
+    enhanced_response?: string;
     key_upgrades: string[];
     detected_phrases: DetectedPhraseItem[];
+    alternative_words?: AlternativeWordItem[];
+    scenario_power_words?: ScenarioPowerWordItem[];
+    scenario_category?: ScenarioCategory;
   } | null>(null);
 
   const text = (transcript || '').trim();
+  const safeTopic = topic || 'General Practice Session';
+  const category = useMemo(() => detectScenarioCategory(safeTopic), [safeTopic]);
   const user = getCurrentUser();
 
   useEffect(() => {
@@ -714,14 +1259,14 @@ function ExecutiveSpeechPolisherSection({ transcript, topic, language }: { trans
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         transcript: text,
-        topic: topic || 'General Practice Session',
+        topic: safeTopic,
         userName: user?.name || undefined,
         language: language || 'en-IN',
       }),
     })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (!cancelled && data && data.polished_version) {
+        if (!cancelled && data && (data.polished_version || data.enhanced_response)) {
           setAiPolished(data);
         }
       })
@@ -732,13 +1277,9 @@ function ExecutiveSpeechPolisherSection({ transcript, topic, language }: { trans
     return () => {
       cancelled = true;
     };
-  }, [text, topic, language]);
+  }, [text, safeTopic, language]);
 
-  // Honest deterministic fallback: strictly removes actual fillers & repetitions from user's real words (ZERO fabricated stories)
   const fallbackPolish = useMemo(() => {
-    if (!text || text.length < 10) {
-      return { polishedVersion: '', keyImprovements: [], detectedPhrases: [] as DetectedPhraseItem[] };
-    }
     const analysis = detectFillersAndHesitations(text);
     let clean = text
       .replace(/\b(um+|uh+|uhm+|er+|ah+|hmm+|huh+|you know|i mean|kind of|kinda|sort of|basically|actually|literally|matlab|yaani|hai na)\b/gi, '')
@@ -750,36 +1291,91 @@ function ExecutiveSpeechPolisherSection({ transcript, topic, language }: { trans
     if (clean) {
       clean = clean.charAt(0).toUpperCase() + clean.slice(1) + (/[.?!]$/.test(clean) ? '' : '.');
     }
+
     const detected: DetectedPhraseItem[] = analysis.detectedWords.map((item) => ({
       spoken: `${item.word} (${item.count}x)`,
       replacement: '1-second silent pause / direct phrasing',
-      reason: 'Captured in your real transcript; cutting verbal crutches increases authority.',
+      reason: 'Captured in your real transcript; cutting verbal crutches sharpens authority.',
     }));
+
+    const altWords: AlternativeWordItem[] = [];
+    for (const entry of WEAK_WORD_DICTIONARY) {
+      if (entry.pattern.test(text)) {
+        altWords.push({
+          weak: entry.weak,
+          alternatives: entry.alternatives,
+          reason: entry.reason,
+        });
+      }
+      if (altWords.length >= 5) break;
+    }
+
+    // Topic + Transcript Enhanced Response Fallback
+    let enhanced = '';
+    if (clean && clean.length >= 10) {
+      if (category === 'debate') {
+        enhanced = `Addressing the motion "${safeTopic}": ${clean} Critically, empirical precedent confirms why long-term human readiness and clear safeguards outweigh unchecked speed—making deliberate, inclusive transition the winning imperative.`;
+      } else if (category === 'interview') {
+        enhanced = `Framing "${safeTopic}": ${clean} Beyond describing the effort, what mattered most was diagnosing the root constraint early and translating those skills into measurable results for the team.`;
+      } else if (category === 'pitch') {
+        enhanced = `On "${safeTopic}": ${clean} That urgent gap affects millions of learners daily, and solving it cleanly unlocks compounding value from the very first milestone.`;
+      } else if (category === 'technical') {
+        enhanced = `Explaining "${safeTopic}": ${clean} By balancing architectural simplicity against predictable bottlenecks, this design delivers consistent performance under real load.`;
+      } else {
+        enhanced = `Speaking on "${safeTopic}": ${clean} Grounding that core insight in one concrete example and closing with an unhurried takeaway ensures the audience remembers both your clarity and conviction.`;
+      }
+    }
+
     const upgrades = [
       detected.length > 0
         ? `Removed ${analysis.totalCount} detected filler/hesitation phrase(s) directly from your transcript.`
-        : 'Preserved your original structure and cleaned sentence punctuation.',
-      'Edited strictly from your own spoken words with zero fabricated content.',
+        : 'Cleaned pacing punctuation while preserving 100% of your core meaning.',
+      'Synthesized your transcript together with the practiced topic into an upgraded model version.',
     ];
-    return { polishedVersion: clean || text, keyImprovements: upgrades, detectedPhrases: detected };
-  }, [text]);
+
+    return {
+      polishedVersion: clean || text,
+      enhancedResponse: enhanced,
+      keyImprovements: upgrades,
+      detectedPhrases: detected,
+      alternativeWords: altWords,
+      powerWords: FALLBACK_POWER_WORDS[category] || FALLBACK_POWER_WORDS.general,
+    };
+  }, [text, safeTopic, category]);
 
   const polishedVersion = aiPolished?.polished_version || fallbackPolish.polishedVersion;
-  const keyImprovements = (aiPolished?.key_upgrades && aiPolished.key_upgrades.length > 0)
-    ? aiPolished.key_upgrades
-    : fallbackPolish.keyImprovements;
-  const detectedPhrases = (aiPolished?.detected_phrases && aiPolished.detected_phrases.length > 0)
-    ? aiPolished.detected_phrases
-    : fallbackPolish.detectedPhrases;
+  const enhancedResponse =
+    (aiPolished?.enhanced_response && aiPolished.enhanced_response.trim().length > 10
+      ? aiPolished.enhanced_response
+      : fallbackPolish.enhancedResponse) || polishedVersion;
+  const keyImprovements =
+    aiPolished?.key_upgrades && aiPolished.key_upgrades.length > 0
+      ? aiPolished.key_upgrades
+      : fallbackPolish.keyImprovements;
+  const detectedPhrases =
+    aiPolished?.detected_phrases && aiPolished.detected_phrases.length > 0
+      ? aiPolished.detected_phrases
+      : fallbackPolish.detectedPhrases;
+  const alternativeWords =
+    aiPolished?.alternative_words && aiPolished.alternative_words.length > 0
+      ? aiPolished.alternative_words
+      : fallbackPolish.alternativeWords;
+  const powerWords =
+    aiPolished?.scenario_power_words && aiPolished.scenario_power_words.length > 0
+      ? aiPolished.scenario_power_words
+      : fallbackPolish.powerWords;
 
-  const handleCopy = () => {
-    if (!polishedVersion) return;
-    navigator.clipboard.writeText(polishedVersion);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2500);
+  const handleCopy = (value: string, which: 'clean' | 'enhanced') => {
+    if (!value) return;
+    navigator.clipboard.writeText(value);
+    if (which === 'enhanced') {
+      setCopiedEnhanced(true);
+      setTimeout(() => setCopiedEnhanced(false), 2500);
+    } else {
+      setCopiedClean(true);
+      setTimeout(() => setCopiedClean(false), 2500);
+    }
   };
-
-  if (!text || text.length < 10) return null;
 
   return (
     <Card className="border border-indigo-500/30 bg-[#090D1A]/85 backdrop-blur-xl rounded-xl shadow-xs overflow-hidden">
@@ -791,97 +1387,169 @@ function ExecutiveSpeechPolisherSection({ transcript, topic, language }: { trans
             </div>
             <div>
               <CardTitle className="text-xs font-bold uppercase tracking-wider text-white">
-                Real-Speech Refinement & Phrasing Polish
+                Topic-Enhanced Response & Communication Word Upgrades
               </CardTitle>
               <CardDescription className="text-[11px] text-slate-400 mt-0.5">
-                Polished strictly from your actual spoken transcript — zero fabricated sentences
+                Pairs your transcript + practiced topic into an upgraded delivery model, plus sharper vocabulary alternatives
               </CardDescription>
             </div>
           </div>
           <Badge variant="outline" className="text-[10px] border-indigo-500/30 text-indigo-300 bg-indigo-500/10 py-0.5 px-2.5 font-semibold w-fit">
-            {isPolishing ? 'Polishing with AI...' : 'Transcript-Grounded AI'}
+            {isPolishing ? 'Generating Upgrades...' : 'Transcript + Topic Grounded'}
           </Badge>
         </div>
       </CardHeader>
 
       <CardContent className="p-5 space-y-5">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="p-4 rounded-xl bg-red-500/[0.02] border border-red-500/20 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-rose-400">
-                What You Actually Spoke
-              </span>
-              <span className="text-[10px] text-slate-500 font-mono">Raw Transcript</span>
-            </div>
-            <p className="text-xs font-mono text-slate-300 leading-relaxed italic break-words">
-              "{text}"
-            </p>
-          </div>
-
-          <div className="p-4 rounded-xl bg-emerald-500/[0.03] border border-emerald-500/25 space-y-2 relative group">
-            <div className="flex items-center justify-between">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
-                Refined Delivery Version
-              </span>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={handleCopy}
-                className="h-7 px-2.5 text-[11px] gap-1.5 border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 transition-all"
-              >
-                {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                <span>{copied ? 'Copied' : 'Copy Clean Version'}</span>
-              </Button>
-            </div>
-            {isPolishing && !aiPolished ? (
-              <div className="flex items-center gap-2 text-xs text-slate-400 py-2">
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
-                <span>Refining your real transcript...</span>
+        {text.length >= 10 ? (
+          <>
+            {/* 1. Raw Spoken vs Topic-Enhanced Version */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="p-4 rounded-xl bg-red-500/[0.02] border border-red-500/20 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-rose-400">
+                    What You Actually Spoke
+                  </span>
+                  <span className="text-[10px] text-slate-500 font-mono">Raw Transcript</span>
+                </div>
+                <p className="text-xs font-mono text-slate-300 leading-relaxed italic break-words">
+                  "{text}"
+                </p>
               </div>
-            ) : (
-              <p className="text-xs text-white font-medium leading-relaxed break-words">
-                "{polishedVersion}"
-              </p>
-            )}
-          </div>
-        </div>
 
-        <div className="p-3.5 rounded-xl bg-white/[0.02] border border-white/[0.06] space-y-2">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-            Edits Applied to Your Speech:
-          </span>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            {keyImprovements.map((imp, idx) => (
-              <div key={idx} className="flex items-start gap-2 text-[11px] text-slate-300 leading-snug">
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 mt-0.5 shrink-0" />
-                <span>{imp}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {detectedPhrases.length > 0 ? (
-          <div className="space-y-2 pt-2 border-t border-white/[0.06]">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-              Fillers & Hesitations Found in Your Transcript ({detectedPhrases.length}):
-            </span>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {detectedPhrases.map((item, idx) => (
-                <div key={idx} className="p-3 rounded-lg bg-white/[0.02] border border-white/[0.08] text-xs space-y-1.5">
-                  <div className="flex items-center justify-between font-mono text-[11px]">
-                    <span className="text-rose-400 line-through font-semibold">{item.spoken}</span>
-                    <ArrowRight className="h-3.5 w-3.5 text-indigo-400 shrink-0" />
-                    <span className="text-emerald-400 font-bold">{item.replacement}</span>
+              <div className="p-4 rounded-xl bg-emerald-500/[0.04] border border-emerald-500/30 space-y-2.5 relative">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                    Enhanced Practice Version (Your Words + Topic)
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleCopy(enhancedResponse, 'enhanced')}
+                    className="h-7 px-2.5 text-[11px] gap-1.5 border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 transition-all shrink-0"
+                  >
+                    {copiedEnhanced ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                    <span>{copiedEnhanced ? 'Copied' : 'Copy Enhanced'}</span>
+                  </Button>
+                </div>
+                {isPolishing && !aiPolished ? (
+                  <div className="flex items-center gap-2 text-xs text-slate-400 py-2">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-400" />
+                    <span>Elevating your transcript with stronger structure & phrasing...</span>
                   </div>
-                  <p className="text-[11px] text-slate-400 leading-relaxed">{item.reason}</p>
+                ) : (
+                  <p className="text-xs text-white font-medium leading-relaxed break-words">
+                    "{enhancedResponse}"
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* 2. Strictly Cleaned Exact Words Sub-Panel */}
+            {polishedVersion && polishedVersion !== enhancedResponse && (
+              <div className="p-3.5 rounded-xl bg-white/[0.02] border border-white/[0.07] space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-300">
+                    Filler-Free Exact-Words Polish (Minimal Edit)
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => handleCopy(polishedVersion, 'clean')}
+                    className="h-6 px-2 text-[10px] gap-1 text-slate-300 hover:text-white"
+                  >
+                    {copiedClean ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                    <span>{copiedClean ? 'Copied' : 'Copy Clean'}</span>
+                  </Button>
+                </div>
+                <p className="text-xs text-slate-200 leading-relaxed">"{polishedVersion}"</p>
+              </div>
+            )}
+
+            {/* 3. Alternative Stronger Words Found in Speech */}
+            {alternativeWords.length > 0 && (
+              <div className="space-y-2.5 pt-2 border-t border-white/[0.06]">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300 block">
+                  Alternative Words to Upgrade Your Communication ({alternativeWords.length} from your transcript):
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {alternativeWords.map((item: AlternativeWordItem, idx: number) => (
+                    <div key={idx} className="p-3 rounded-lg bg-amber-500/[0.03] border border-amber-500/20 text-xs space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-rose-400 line-through font-mono font-semibold">"{item.weak}"</span>
+                        <ArrowRight className="h-3.5 w-3.5 text-indigo-400 shrink-0" />
+                        <div className="flex flex-wrap gap-1.5">
+                          {(item.alternatives || []).map((alt: string, aIdx: number) => (
+                            <span key={aIdx} className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 font-semibold text-[11px]">
+                              {alt}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-slate-400 leading-relaxed">{item.reason}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* 4. Key Upgrades Summary */}
+            <div className="p-3.5 rounded-xl bg-white/[0.02] border border-white/[0.06] space-y-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                Key Structural Improvements Made:
+              </span>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {keyImprovements.map((imp: string, idx: number) => (
+                  <div key={idx} className="flex items-start gap-2 text-[11px] text-slate-300 leading-snug">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 mt-0.5 shrink-0" />
+                    <span>{imp}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* 5. Fillers & Hesitations Spotted */}
+            {detectedPhrases.length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-white/[0.06]">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                  Fillers & Hesitations Found in Your Transcript ({detectedPhrases.length}):
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {detectedPhrases.map((item: DetectedPhraseItem, idx: number) => (
+                    <div key={idx} className="p-3 rounded-lg bg-white/[0.02] border border-white/[0.08] text-xs space-y-1.5">
+                      <div className="flex items-center justify-between font-mono text-[11px]">
+                        <span className="text-rose-400 line-through font-semibold">{item.spoken}</span>
+                        <ArrowRight className="h-3.5 w-3.5 text-indigo-400 shrink-0" />
+                        <span className="text-emerald-400 font-bold">{item.replacement}</span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 leading-relaxed">{item.reason}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="p-3.5 rounded-lg bg-amber-500/[0.05] border border-amber-500/20 text-xs text-amber-200 flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 text-amber-400 shrink-0" />
+            <span>Speak for 15+ seconds with microphone active next run so we can rewrite your exact transcript and flag repetitive phrasing.</span>
+          </div>
+        )}
+
+        {/* 6. High-Impact Power Vocabulary for This Scenario */}
+        {powerWords.length > 0 && (
+          <div className="space-y-2.5 pt-2 border-t border-white/[0.06]">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-300 block">
+              High-Impact Vocabulary & Power Phrases for {getScenarioBenchmarks(category, 60).trackLabel}:
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {powerWords.map((pw: ScenarioPowerWordItem, idx: number) => (
+                <div key={idx} className="p-3 rounded-lg bg-indigo-500/[0.05] border border-indigo-500/20 space-y-1">
+                  <span className="text-xs font-bold text-indigo-200 block">"{pw.phrase}"</span>
+                  <span className="text-[11px] text-slate-400 block">{pw.use}</span>
                 </div>
               ))}
             </div>
-          </div>
-        ) : (
-          <div className="p-3 rounded-lg bg-emerald-500/[0.03] border border-emerald-500/20 text-xs text-emerald-400 flex items-center gap-2">
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
-            <span>No explicit filler words matched in the captured transcript.</span>
           </div>
         )}
       </CardContent>
@@ -949,19 +1617,31 @@ function RecommendedLearningSection({ session }: { session: Session }) {
       });
     }
 
-    // Rule 4: Scenario Based Masterclasses
-    if (topic.includes('hr') || topic.includes('placement') || topic.includes('interview')) {
+    // Rule 4: Scenario Based Masterclasses (strict scenario classification)
+    const recCat = detectScenarioCategory(session.topic);
+    if (recCat === 'debate') {
       list.push({
-        title: "Campus to Placement: STAR & PREP Interview Blueprint",
-        reason: "The complete structured curriculum for behavioral rounds, technical project walkthroughs, and case discussions.",
-        source: "Placement Readiness Series",
+        title: "Competitive Debate, MUN & Panel Rebuttal Mastery",
+        reason: "Learn how to frame stances decisively, anchor claims with empirical examples, and rebut opponents calmly.",
+        source: "VaniDarpan Rhetoric Lab",
+        duration: "2.5 Hours • Debates & GD",
+        url: "/learning",
+        type: "Masterclass",
+        badge: "Debate & Discussion Track",
+        isMasterclass: true
+      });
+    } else if (recCat === 'interview' || recCat === 'technical') {
+      list.push({
+        title: "Structured Interview & Technical Walkthrough Blueprint",
+        reason: "The complete curriculum for clear personal narratives, project trade-offs, and calm interview responses.",
+        source: "Career Communication Series",
         duration: "3.5 Hours • 12 Modules",
         url: "/learning",
         type: "Masterclass",
-        badge: "Aligned with Interview Practice",
+        badge: "Interview & Viva Track",
         isMasterclass: true
       });
-    } else if (topic.includes('pitch')) {
+    } else if (recCat === 'pitch') {
       list.push({
         title: "The 60-Second Startup Pitch & Storytelling Playbook",
         reason: "High-impact value hooks, metric clarity, and confident delivery to win over investors and judges.",
@@ -2215,16 +2895,17 @@ function ReportView() {
           {/* Footer Note */}
           <div className="pt-6 flex flex-col sm:flex-row items-center justify-between text-[11px] text-muted-foreground border-t border-border/40 mt-6 gap-2">
             <span>Powered by VaniDarpan Multi-Modal AI (3D Facial Vision & Speech Engine)</span>
-            <span className="font-medium text-foreground/80">Universal AI Communication & Placement Intelligence Platform</span>
+            <span className="font-medium text-foreground/80">Universal AI Communication & Confidence Practice Platform</span>
           </div>
         </div>
 
-        {/* Structured Diagnostics, Tactical Playbook, Executive Speech Restructuring, Tailored Learning, and Feedback */}
+        {/* Structured Post-Practice Flow: Benchmarks -> Deep Signals -> Progress -> Enhanced Response & Better Words -> Playbook -> Learning -> Feedback */}
         <div className="space-y-6 print:hidden">
+          <SessionBenchmarksCard session={activeSession} transcriptAnalysis={transcriptAnalysis} />
+          <DeepCommunicationSignalsCard session={activeSession} transcriptAnalysis={transcriptAnalysis} />
           <PersonalizedProgressCard session={activeSession} allUserSessions={allUserSessions || []} />
-          <ExecutiveCompetencyRubric session={activeSession} />
-          <AICoachSection session={activeSession} transcriptAnalysis={transcriptAnalysis} />
           <ExecutiveSpeechPolisherSection transcript={activeSession.transcript || ''} topic={activeSession.topic} language={(activeSession as any).language} />
+          <AICoachSection session={activeSession} transcriptAnalysis={transcriptAnalysis} />
           <RecommendedLearningSection session={activeSession} />
           {sessionId && (
             <SessionFeedbackCard 

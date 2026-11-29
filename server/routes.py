@@ -869,7 +869,10 @@ async def polish_session_speech(req: SpeechPolishRequest):
             "detected_phrases": [],
             "alternative_words": [],
             "scenario_power_words": [],
+            "tactical_model_phrase": "",
+            "tactical_steps": [],
             "scenario_category": "general",
+            "ai_powered": False,
         }
 
 

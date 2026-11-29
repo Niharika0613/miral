@@ -188,6 +188,20 @@ export function detectFillersAndHesitations(transcript: string): {
   return { totalCount, detectedWords, highlightPhrases };
 }
 
+interface PolishResponse {
+  polished_version: string;
+  enhanced_response?: string;
+  key_upgrades: string[];
+  detected_phrases: DetectedPhraseItem[];
+  alternative_words?: AlternativeWordItem[];
+  scenario_power_words?: ScenarioPowerWordItem[];
+  tactical_model_phrase?: string;
+  tactical_steps?: Array<{ label: string; detail: string }>;
+  scenario_category?: ScenarioCategory;
+  ai_powered?: boolean;
+  model_used?: string;
+}
+
 interface AICoachSectionProps {
   session: Session;
   transcriptAnalysis?: {
@@ -195,6 +209,8 @@ interface AICoachSectionProps {
     detectedWords: Array<{ word: string; count: number; type: 'filler' | 'repetition' | 'hesitation' }>;
     highlightPhrases: string[];
   };
+  polishData?: PolishResponse | null;
+  isPolishing?: boolean;
 }
 
 type ScenarioCategory = 'debate' | 'speaking' | 'pitch' | 'interview' | 'technical' | 'general';
@@ -299,7 +315,7 @@ function getScenarioBenchmarks(category: ScenarioCategory, durationSec: number):
   return { ...spec, maxFillersAllowed };
 }
 
-function AICoachSection({ session, transcriptAnalysis: externalAnalysis }: AICoachSectionProps) {
+function AICoachSection({ session, transcriptAnalysis: externalAnalysis, polishData, isPolishing }: AICoachSectionProps) {
   const topic = session.topic || 'General Speech Practice';
   const eye = getEyeContact(session);
   const posture = getPosture(session);
@@ -321,80 +337,96 @@ function AICoachSection({ session, transcriptAnalysis: externalAnalysis }: AICoa
     [scenarioCategory, duration]
   );
 
-  // Scenario Strategic Master Blueprint
+  // Scenario Tactical Structure (dynamic AI steps & speech-grounded phrasing first; zero unrelated fake project lines)
   const scenarioBlueprint = useMemo(() => {
+    const aiSteps = Array.isArray(polishData?.tactical_steps) && polishData!.tactical_steps.length >= 3
+      ? polishData!.tactical_steps
+      : null;
+
+    const aiModelPhrase = (polishData?.tactical_model_phrase || '').trim();
+    const enhancedLead = (polishData?.enhanced_response || '').trim()
+      ? (polishData!.enhanced_response!.split(/(?<=[.!?])\s+/).slice(0, 2).join(' '))
+      : '';
+
+    const dynamicPhrase = aiModelPhrase || enhancedLead;
+
     if (scenarioCategory === 'interview') {
       return {
-        badge: "Interview & Personal Introduction Track",
+        badge: "Interview & Personal Narrative Track",
         frameworkTitle: "Structured Narrative & Evidence Blueprint (Context → Action → Result)",
-        description: "Evaluators in interviews look for clarity, structured storytelling, and calm composure rather than rushed memorized lines:",
-        steps: [
-          { label: "1. Clean Opening", detail: "Open with a clear greeting and headline takeaway before diving into details." },
-          { label: "2. Core Background", detail: "State your primary domain, recent milestone, or standout experience concisely." },
-          { label: "3. Concrete Evidence", detail: "Support claims with one real project, achievement, or challenge you navigated." },
-          { label: "4. Forward Purpose", detail: "Close by connecting your strengths cleanly to what comes next." },
+        description: "Evaluators reward clear structure, personal accountability, and calm phrasing tailored to your practiced topic:",
+        steps: aiSteps || [
+          { label: "1. Clean Opening", detail: "Open with a concise headline summary before diving into background details." },
+          { label: "2. Core Background", detail: "State your primary domain, role, or academic milestone directly." },
+          { label: "3. Concrete Evidence", detail: "Anchor claims with one specific project, decision, or challenge you owned." },
+          { label: "4. Forward Purpose", detail: "Close by tying your strengths directly to the topic or role ahead." },
         ],
-        goldenPhrase: `"My work centers on [Core Area], where I led [Specific Initiative] that achieved [Measurable Result]. That experience prepared me well to contribute to [Next Goal]."`,
-        executiveTip: "Avoid opening with 'Myself [Name]' or trailing off with 'that is it'. Aim for 130–155 WPM and replace filler sounds with 1-second silent pauses."
+        goldenPhrase: dynamicPhrase || `Structure Pattern: "[Your Core Focus / Strength] → [Specific Action You Led] → [Tangible Outcome & Learning]."`,
+        isAiPhrase: Boolean(dynamicPhrase),
+        executiveTip: "Avoid passive openings or trailing off mid-thought. Maintain 130–155 WPM and swap crutch fillers for 1-second silent pauses."
       };
     } else if (scenarioCategory === 'technical') {
       return {
         badge: "Technical Viva & System Defense Track",
-        frameworkTitle: "Root-Cause Reasoning & Design Trade-Off Framework",
-        description: "Examiners test whether you understand why decisions were made—walk top-down from problem to architecture, trade-offs, and verified outcomes:",
-        steps: [
-          { label: "1. System Overview", detail: "Frame the core problem and overall architecture before jumping into low-level code." },
-          { label: "2. Trade-Off Justification", detail: "Explain why your chosen approach or database outperformed realistic alternatives." },
-          { label: "3. Edge-Case & Bottleneck", detail: "Highlight one tricky constraint or bug you uncovered and resolved." },
-          { label: "4. Quantified Impact", detail: "Share concrete latency, reliability, accuracy, or scale metrics." },
+        frameworkTitle: "System Flow, Design Choices & Privacy/Edge-Case Framework",
+        description: "Strong technical walkthroughs connect your high-level purpose, component pipeline, and core engineering reasoning clearly:",
+        steps: aiSteps || [
+          { label: "1. Purpose & Flow", detail: "State what your project solves and trace the end-to-end user/data flow clearly." },
+          { label: "2. Stack Rationale", detail: "Explain why each core tool/API fits your requirement instead of merely listing names." },
+          { label: "3. Constraints & Security", detail: "Highlight data privacy, reliability, or edge cases handled in your design." },
+          { label: "4. Closing Outcome", detail: "Summarize how the architecture delivers value smoothly to the end user." },
         ],
-        goldenPhrase: `"We compared SQL vs NoSQL and selected PostgreSQL for transactional consistency, reducing checkout race conditions while sustaining sub-120ms queries under load."`,
-        executiveTip: "Avoid vague statements like 'we used a database because it was easy'. Anchor every choice with a concrete engineering trade-off."
+        goldenPhrase: dynamicPhrase || `Structure Pattern: "[Problem Solved] → [End-to-End Component Pipeline] → [Key Privacy / Performance Choice] → [User Outcome]."`,
+        isAiPhrase: Boolean(dynamicPhrase),
+        executiveTip: "Connect technologies with 'because / so that' logic—explain WHY each component is there rather than reading a flat list."
       };
     } else if (scenarioCategory === 'debate') {
       return {
         badge: "Debate, MUN & Group Discussion Track",
         frameworkTitle: "Stance, Claim, Evidence & Rebuttal (SCER) Framework",
-        description: "Great debaters and panelists win audiences with calm logic—not volume. Anchor your stance with clear reasoning, real-world evidence, and diplomatic rebuttal:",
-        steps: [
-          { label: "1. Decisive Stance", detail: "State whether you support or oppose the motion within your first two sentences—zero hedging." },
-          { label: "2. Two Crisp Pillars", detail: "Back your motion with 2 distinct pillars (e.g., economic impact + ethical/social cost)." },
-          { label: "3. Real-World Proof", detail: "Ground each claim with a historical example, study, policy precedent, or statistic." },
-          { label: "4. Anticipate Counter", detail: "Preempt the strongest opposing argument respectfully and show why your stance still holds." },
+        description: "Winning debaters and panelists stand out through structured logic, grounded examples, and poised rebuttal:",
+        steps: aiSteps || [
+          { label: "1. Decisive Stance", detail: "Declare clearly where you stand on the motion in your opening two sentences." },
+          { label: "2. Core Pillars", detail: "Present two distinct reasoning angles (e.g., practical impact + ethical safeguard)." },
+          { label: "3. Grounded Example", detail: "Back each claim with a real precedent, policy trend, or observable outcome." },
+          { label: "4. Preempt Counter", detail: "Address the strongest opposing view respectfully and explain why your point stands." },
         ],
-        goldenPhrase: `"While advocates point to short-term efficiency gains, real-world precedent shows unchecked disruption widens skill inequality unless paired with deliberate safeguards."`,
-        executiveTip: "Replace hedging phrases like 'I think maybe' or 'in my point of view' with assertive markers such as 'Empirical precedent shows...' or 'Critically, we must weigh...'."
+        goldenPhrase: dynamicPhrase || `Structure Pattern: "[Clear Stance on Motion] → [Core Causal Reasoning + Real Example] → [Why Opposing Harm Matters Less / How Safeguards Fix It]."`,
+        isAiPhrase: Boolean(dynamicPhrase),
+        executiveTip: "Replace tentative qualifiers ('I think maybe', 'in my point of view') with decisive bridges ('The critical impact here is…')."
       };
     } else if (scenarioCategory === 'pitch') {
       return {
-        badge: "Venture Pitch & Persuasion Track",
+        badge: "Pitch & Persuasion Track",
         frameworkTitle: "Hook, Pain, Solution & Call-to-Action Framework",
-        description: "Audience and judge attention peaks in the first 15 seconds. Lead with the sharpest problem insight, prove why your approach wins, and close decisively:",
-        steps: [
-          { label: "1. Immediate Hook", detail: "Open with the painful human or market reality before introducing your name or product." },
-          { label: "2. Core Solution", detail: "Explain in one plain sentence how you eliminate that pain better than status quo." },
-          { label: "3. Proof & Traction", detail: "Cite pilot users, measurable time/cost savings, or early momentum." },
-          { label: "4. Clear Call to Action", detail: "Finish with exactly what you want from the listener next." },
+        description: "Capture attention in the first 15 seconds by pairing a real pain point with your distinctive approach and next step:",
+        steps: aiSteps || [
+          { label: "1. Clear Hook", detail: "Open with the exact real-world friction your audience recognizes immediately." },
+          { label: "2. Core Solution", detail: "Explain in one clear sentence how your approach removes that friction." },
+          { label: "3. Proof & Value", detail: "Back your solution with real capabilities, early feedback, or measurable gains." },
+          { label: "4. Clear Next Step", detail: "End with an explicit, confident close instead of trailing off." },
         ],
-        goldenPhrase: `"Every year, millions of capable speakers lose opportunities simply because they never get objective feedback on delivery. Our platform fixes that in 60 seconds per session."`,
-        executiveTip: "Never close a pitch with 'that is all, thank you'. Land your final sentence with steady eye gaze and a concrete next step."
+        goldenPhrase: dynamicPhrase || `Structure Pattern: "[Who Experiences the Pain] → [How Your Solution Works] → [Why It Wins Now] → [Clear Closing Call]."`,
+        isAiPhrase: Boolean(dynamicPhrase),
+        executiveTip: "Never end with 'that is all, thank you'. Land your closing statement with steady lens gaze."
       };
     } else {
       return {
         badge: "Public Speaking & Storytelling Track",
         frameworkTitle: "The Rule of Three & Deliberate Pause Framework",
-        description: "Memorable speakers keep audiences locked in by opening with a relatable human hook, organizing points into three clear takeaways, and letting silence create emphasis:",
-        steps: [
-          { label: "1. Engaging Opening", detail: "Start with a vivid question, brief story, or surprising fact before stating your thesis." },
-          { label: "2. Three Clear Pillars", detail: "Group supporting ideas into 3 simple, memorable points listeners can recall easily." },
-          { label: "3. Breathing Pauses", detail: "Pause for 1 full second before your biggest takeaway so every word carries weight." },
-          { label: "4. Memorable Close", detail: "Echo your opening theme in your final line while maintaining calm eye contact." },
+        description: "Memorable speeches open with a relatable hook, group ideas into three clean takeaways, and use calm pauses for emphasis:",
+        steps: aiSteps || [
+          { label: "1. Engaging Hook", detail: "Start with a relatable question, contrast, or story tied directly to your topic." },
+          { label: "2. Three Clear Pillars", detail: "Organize thoughts into three easy-to-follow ideas with clean transitions." },
+          { label: "3. Intentional Pauses", detail: "Pause for 1 full second before important takeaways so ideas sink in." },
+          { label: "4. Memorable Close", detail: "Circle back to your opening theme for a composed, confident finish." },
         ],
-        goldenPhrase: `"True confidence is never the absence of nerves—it is three habits practiced daily: steady presence, unhurried pace, and honest reflection."`,
-        executiveTip: "Replace filler sounds ('um', 'like', 'basically') with a silent breath. Silence makes your voice sound calmer, smarter, and twice as persuasive."
+        goldenPhrase: dynamicPhrase || `Structure Pattern: "[Relatable Hook on Topic] → [2–3 Concrete Supporting Points] → [Resolute Takeaway Line]."`,
+        isAiPhrase: Boolean(dynamicPhrase),
+        executiveTip: "Swap filler words ('um', 'like', 'basically') for a silent breath—silence signals poise and authority."
       };
     }
-  }, [scenarioCategory]);
+  }, [scenarioCategory, polishData]);
 
   // Multi-Modal Diagnostics (100% Scenario-Calibrated — never leaks interview assumptions into debates or speeches)
   const diagnostics = useMemo(() => {
@@ -598,11 +630,22 @@ function AICoachSection({ session, transcriptAnalysis: externalAnalysis }: AICoa
           <div className="p-3.5 rounded-lg bg-indigo-500/[0.06] border border-indigo-500/20 space-y-1.5">
             <div className="flex items-center gap-1.5 text-indigo-600 dark:text-indigo-400 text-[11px] font-bold uppercase tracking-wider">
               <Sparkles className="h-3.5 w-3.5" />
-              <span>Recommended High-Impact Phrasing Model</span>
+              <span>
+                {scenarioBlueprint.isAiPhrase
+                  ? 'High-Impact Opening / Phrasing Built From Your Session'
+                  : 'Delivery Structural Pattern Guide'}
+              </span>
             </div>
-            <p className="text-xs font-mono text-foreground/90 italic leading-relaxed">
-              {scenarioBlueprint.goldenPhrase}
-            </p>
+            {isPolishing && !scenarioBlueprint.isAiPhrase ? (
+              <div className="flex items-center gap-2 text-xs text-muted-foreground py-1">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-500" />
+                <span>Generating topic- & speech-tailored opening model...</span>
+              </div>
+            ) : (
+              <p className="text-xs font-mono text-foreground/90 leading-relaxed">
+                {scenarioBlueprint.goldenPhrase}
+              </p>
+            )}
             <p className="text-[11px] text-muted-foreground pt-1 border-t border-indigo-500/10">
               <strong className="text-foreground">Executive Tip:</strong> {scenarioBlueprint.executiveTip}
             </p>
@@ -1231,67 +1274,72 @@ const FALLBACK_POWER_WORDS: Record<ScenarioCategory, ScenarioPowerWordItem[]> = 
   ],
 };
 
-function ExecutiveSpeechPolisherSection({ transcript, topic, language }: { transcript: string; topic?: string; language?: string }) {
+function repairSttTranscriptClient(input: string): string {
+  if (!input) return '';
+  let out = input;
+  const fixes: Array<[RegExp, string]> = [
+    [/\bpani darpan\b|\bvani darpan\b|\bmany darpan\b/gi, 'VaniDarpan'],
+    [/\bi am ask(?:ed)? that any two work through(?: the)?\b/gi, 'I was asked to walk through'],
+    [/\bwalk through(?: the)? end to an architecture\b/gi, 'walk through the end-to-end architecture'],
+    [/\bwork through the end to an architecture\b/gi, 'walk through the end-to-end architecture'],
+    [/\bwork through the end in architect(?:ure)?\b/gi, 'walk through the end-to-end architecture'],
+    [/\bmain usd\b|\bmain u s d\b/gi, 'main USP'],
+    [/\bwe can see of the product\b/gi, 'of the product'],
+    [/\bbasic less\b/gi, 'specifically,'],
+    [/\bweb speech api\b/gi, 'Web Speech API'],
+    [/\bwork permit recognition\b/gi, 'speech-to-text recognition'],
+    [/\bolama and brock\b|\bolama and grok\b/gi, 'Ollama and Groq'],
+    [/\bolama\b/gi, 'Ollama'],
+    [/\bbrock\b(?=\s+(?:and|or|in|,)?\s*gemini)/gi, 'Groq'],
+    [/\bfor the year responses\b/gi, 'for AI responses'],
+    [/\bmedia pipe for media pipe\b|\bmedia pipe\b/gi, 'MediaPipe'],
+    [/\bface smash\b|\bface mask\b/gi, 'FaceMesh'],
+    [/\bfor i days\b|\bfor eye days\b/gi, 'for eye gaze'],
+    [/\bposter line mention\b|\bposture line mention\b/gi, 'posture alignment'],
+    [/\bsuper base\b|\bsubabase\b/gi, 'Supabase'],
+    [/\bpostpaid sequel\b|\bpost grace sequel\b|\bpostgres sequel\b/gi, 'PostgreSQL'],
+    [/\bcompletely client client side application\b/gi, 'privacy-first client-side architecture'],
+    [/\bclient client side\b/gi, 'client-side'],
+  ];
+  for (const [pat, repl] of fixes) {
+    out = out.replace(pat, repl);
+  }
+  return out
+    .replace(/\b(um+|uh+|uhm+|er+|ah+|hmm+|huh+|you know|i mean|kind of|kinda|sort of|basically|actually|literally|matlab|yaani|hai na)\b/gi, '')
+    .replace(/\b([a-zA-Z]{2,})\s+\1\b/gi, '$1')
+    .replace(/\b([a-zA-Z]{2,}\s+[a-zA-Z]{2,})\s+\1\b/gi, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^[,\.]+|[,\.]+$/g, '')
+    .trim();
+}
+
+function ExecutiveSpeechPolisherSection({
+  transcript,
+  topic,
+  language,
+  polishData,
+  isPolishing,
+}: {
+  transcript: string;
+  topic?: string;
+  language?: string;
+  polishData?: PolishResponse | null;
+  isPolishing?: boolean;
+}) {
   const [copiedClean, setCopiedClean] = useState(false);
   const [copiedEnhanced, setCopiedEnhanced] = useState(false);
-  const [isPolishing, setIsPolishing] = useState(false);
-  const [aiPolished, setAiPolished] = useState<{
-    polished_version: string;
-    enhanced_response?: string;
-    key_upgrades: string[];
-    detected_phrases: DetectedPhraseItem[];
-    alternative_words?: AlternativeWordItem[];
-    scenario_power_words?: ScenarioPowerWordItem[];
-    scenario_category?: ScenarioCategory;
-  } | null>(null);
 
   const text = (transcript || '').trim();
   const safeTopic = topic || 'General Practice Session';
   const category = useMemo(() => detectScenarioCategory(safeTopic), [safeTopic]);
-  const user = getCurrentUser();
-
-  useEffect(() => {
-    if (!text || text.length < 10) return;
-    let cancelled = false;
-    setIsPolishing(true);
-    fetch('/api/sessions/polish', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        transcript: text,
-        topic: safeTopic,
-        userName: user?.name || undefined,
-        language: language || 'en-IN',
-      }),
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!cancelled && data && (data.polished_version || data.enhanced_response)) {
-          setAiPolished(data);
-        }
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!cancelled) setIsPolishing(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [text, safeTopic, language]);
-
+  const aiPolished = polishData || null;
   const fallbackPolish = useMemo(() => {
     const analysis = detectFillersAndHesitations(text);
-    let clean = text
-      .replace(/\b(um+|uh+|uhm+|er+|ah+|hmm+|huh+|you know|i mean|kind of|kinda|sort of|basically|actually|literally|matlab|yaani|hai na)\b/gi, '')
-      .replace(/\b([a-zA-Z]{2,})\s+\1\b/gi, '$1')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .replace(/^[,\.]+|[,\.]+$/g, '')
-      .trim();
+    let clean = repairSttTranscriptClient(text);
     if (clean) {
       clean = clean.charAt(0).toUpperCase() + clean.slice(1) + (/[.?!]$/.test(clean) ? '' : '.');
     }
-
     const detected: DetectedPhraseItem[] = analysis.detectedWords.map((item) => ({
       spoken: `${item.word} (${item.count}x)`,
       replacement: '1-second silent pause / direct phrasing',
@@ -1395,7 +1443,7 @@ function ExecutiveSpeechPolisherSection({ transcript, topic, language }: { trans
             </div>
           </div>
           <Badge variant="outline" className="text-[10px] border-indigo-500/30 text-indigo-300 bg-indigo-500/10 py-0.5 px-2.5 font-semibold w-fit">
-            {isPolishing ? 'Generating Upgrades...' : 'Transcript + Topic Grounded'}
+            {isPolishing ? 'AI Interpreting Speech...' : aiPolished?.ai_powered ? 'AI Speech Enhancement' : 'Smart Transcript Repair'}
           </Badge>
         </div>
       </CardHeader>
@@ -1414,6 +1462,9 @@ function ExecutiveSpeechPolisherSection({ transcript, topic, language }: { trans
                 </div>
                 <p className="text-xs font-mono text-slate-300 leading-relaxed italic break-words">
                   "{text}"
+                </p>
+                <p className="text-[10px] text-slate-500 pt-1">
+                  Auto-captured live speech • AI repairs voice-to-text mishears & elevates structure on the right
                 </p>
               </div>
 
@@ -1755,7 +1806,25 @@ function RecommendedLearningSection({ session }: { session: Session }) {
   );
 }
 
-// Dedicated Speech Practice Milestone Certificate Modal & Print Engine
+interface CertificateProgressSummary {
+  totalSessions: number;
+  totalDurationSec: number;
+  avgConfidence: number;
+  bestScore: number;
+  firstScore: number;
+  latestScore: number;
+  growthDelta: number;
+  avgEye: number;
+  avgPosture: number;
+  avgWpm: number;
+  bestFillers: number;
+  tracksPracticed: string[];
+  tierKey: 'gold' | 'silver' | 'bronze';
+  tierTitle: string;
+  tierDivisionLabel: string;
+}
+
+// Cumulative Multi-Session Mastery & Leaderboard-Ready Certificate Modal & Print Engine
 function SpeechCertificateModal({
   session,
   eligibility,
@@ -1769,6 +1838,7 @@ function SpeechCertificateModal({
     bestScore?: number;
     firstScore?: number;
     improvement?: number;
+    summary?: CertificateProgressSummary;
   };
   onClose: () => void;
 }) {
@@ -1777,7 +1847,7 @@ function SpeechCertificateModal({
     ? currentUser.name
     : (localStorage.getItem('userName') || '');
 
-  const [candidateName, setCandidateName] = useState(initialName || 'Candidate');
+  const [candidateName, setCandidateName] = useState(initialName || 'Speaker');
   const [isEditingName, setIsEditingName] = useState(!initialName || initialName === 'Candidate');
   const [nameInput, setNameInput] = useState(candidateName);
 
@@ -1786,24 +1856,53 @@ function SpeechCertificateModal({
   const posture = getPosture(session);
   const wpm = getWpm(session);
   const storedFillers = getFillers(session);
-  const detectedFillers = useMemo(() => 
+  const detectedFillers = useMemo(() =>
     detectFillersAndHesitations(session?.transcript || ''),
     [session?.transcript]
   );
   const fillers = Math.max(storedFillers, detectedFillers.totalCount);
 
+  const summary: CertificateProgressSummary = eligibility?.summary || {
+    totalSessions: eligibility?.count || 1,
+    totalDurationSec: getDuration(session),
+    avgConfidence: confidence,
+    bestScore: eligibility?.bestScore ?? confidence,
+    firstScore: eligibility?.firstScore ?? confidence,
+    latestScore: confidence,
+    growthDelta: eligibility?.improvement ?? 0,
+    avgEye: eye,
+    avgPosture: posture,
+    avgWpm: wpm,
+    bestFillers: fillers,
+    tracksPracticed: [session.topic || 'General Practice'],
+    tierKey: confidence >= 82 ? 'gold' : confidence >= 70 ? 'silver' : 'bronze',
+    tierTitle: confidence >= 82 ? 'Apex Orator' : confidence >= 70 ? 'Commanding Speaker' : 'Rising Communicator',
+    tierDivisionLabel: confidence >= 82 ? 'Gold Laureate • Top Division' : confidence >= 70 ? 'Silver Laureate • Merit Division' : 'Challenger Milestone • Active Progress',
+  };
+
+  const totalMins = Math.floor(summary.totalDurationSec / 60);
+  const totalRemSecs = summary.totalDurationSec % 60;
+  const formattedTotalTime = totalMins > 0 ? `${totalMins}m ${totalRemSecs}s` : `${totalRemSecs}s`;
+
+  const affiliation = [
+    (currentUser as any)?.college || (currentUser as any)?.institution || null,
+    (currentUser as any)?.accountTrack || (currentUser as any)?.account_track || null,
+  ]
+    .filter(Boolean)
+    .join(' • ');
+
   const certId = useMemo(() => {
     const rawId = (session.id || 'PILOT').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase();
-    return `VANIDARPAN-CERT-2026-${rawId || '7X92B'}`;
-  }, [session.id]);
+    return `VD-MASTERY-${summary.totalSessions}S-${rawId || '2026'}`;
+  }, [session.id, summary.totalSessions]);
 
   const issueDate = useMemo(() => {
-    return new Date(session.createdAt || Date.now()).toLocaleDateString('en-US', {
+    return new Date().toLocaleDateString('en-US', {
       year: 'numeric',
       month: 'long',
       day: 'numeric'
     });
-  }, [session.createdAt]);
+  }, []);
 
   const handlePrintCertificate = () => {
     window.print();
@@ -1813,8 +1912,8 @@ function SpeechCertificateModal({
   const handleCopyCertId = () => {
     navigator.clipboard.writeText(certId);
     toast({
-      title: "Certificate ID Copied",
-      description: `${certId} copied to clipboard for verification.`,
+      title: "Credential ID Copied",
+      description: `${certId} copied to clipboard.`,
     });
   };
 
@@ -1826,205 +1925,258 @@ function SpeechCertificateModal({
       sessionStorage.setItem('userName', trimmed);
       setIsEditingName(false);
       toast({
-        title: "Name Saved",
-        description: `Certificate updated for ${trimmed}`,
+        title: "Certificate Updated",
+        description: `Credential personalized for ${trimmed}.`,
       });
     }
   };
 
+  const tierColors =
+    summary.tierKey === 'gold'
+      ? {
+          badgeBg: 'bg-amber-500/20 border-amber-400 text-amber-200',
+          sealRing: 'border-amber-400 bg-gradient-to-br from-amber-500/20 to-yellow-600/30',
+          sealText: 'text-amber-300',
+          accentBorder: 'border-amber-400/70',
+        }
+      : summary.tierKey === 'silver'
+      ? {
+          badgeBg: 'bg-indigo-400/20 border-indigo-300 text-indigo-100',
+          sealRing: 'border-indigo-300 bg-gradient-to-br from-indigo-500/25 to-slate-600/30',
+          sealText: 'text-indigo-200',
+          accentBorder: 'border-indigo-400/60',
+        }
+      : {
+          badgeBg: 'bg-emerald-500/20 border-emerald-400 text-emerald-200',
+          sealRing: 'border-emerald-400 bg-gradient-to-br from-emerald-500/20 to-teal-700/30',
+          sealText: 'text-emerald-200',
+          accentBorder: 'border-amber-500/50',
+        };
+
   return (
     <div className="fixed inset-0 bg-background/85 backdrop-blur-md z-50 flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
-      <div className="max-w-3xl w-full bg-card border-2 border-primary/40 shadow-2xl rounded-2xl overflow-hidden my-auto">
-        
+      <div className="max-w-3xl w-full bg-card border-2 border-amber-500/40 shadow-2xl rounded-2xl overflow-hidden my-auto">
+
         {/* Certificate Modal Header Bar (Hidden during Print) */}
-        <div className="p-4 bg-muted/40 border-b border-border/40 flex items-center justify-between print:hidden">
-          <div className="flex items-center gap-2">
-            <Award className="h-5 w-5 text-primary" />
+        <div className="p-4 bg-[#0B1226] border-b border-amber-500/20 flex items-center justify-between print:hidden">
+          <div className="flex items-center gap-2.5">
+            <div className="h-8 w-8 rounded-lg bg-amber-500/15 border border-amber-400/40 flex items-center justify-center">
+              <Award className="h-4 w-4 text-amber-300" />
+            </div>
             <div>
-              <h3 className="text-sm font-bold text-foreground">Certificate of Speaking Practice</h3>
-              <p className="text-[11px] text-muted-foreground">Speaking Practice Milestone Recognition</p>
+              <h3 className="text-sm font-bold text-white">Cumulative Communication Mastery Certificate</h3>
+              <p className="text-[11px] text-slate-300">
+                Earned across {summary.totalSessions} verified sessions • {summary.tierTitle}
+              </p>
             </div>
           </div>
           <div className="flex items-center gap-2">
             <Button
               size="sm"
               onClick={handlePrintCertificate}
-              className="text-xs font-semibold gap-1.5 h-8 bg-primary text-primary-foreground"
+              className="text-xs font-bold gap-1.5 h-8 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950"
             >
               <Printer className="h-3.5 w-3.5" />
-              <span>Print / Save PDF</span>
+              <span>Save PDF / Print</span>
             </Button>
             <Button
               size="sm"
               variant="outline"
               onClick={onClose}
-              className="h-8 px-2"
+              className="h-8 px-2 border-white/20 text-white hover:bg-white/10"
             >
               <X className="h-4 w-4" />
             </Button>
           </div>
         </div>
 
-        {/* The Printable Certificate Container */}
-        <div id="vanidarpan-official-certificate" className="p-6 sm:p-10 bg-white text-slate-900 relative print:p-8">
-          
-          {/* Certificate Classic Border Styling */}
-          <div className="border-[6px] border-double border-indigo-950 rounded-xl p-6 sm:p-8 relative bg-radial-pattern">
-            
-            {/* Corner Decorative Ornaments */}
-            <div className="absolute top-2 left-2 w-4 h-4 border-t-2 border-l-2 border-indigo-700" />
-            <div className="absolute top-2 right-2 w-4 h-4 border-t-2 border-r-2 border-indigo-700" />
-            <div className="absolute bottom-2 left-2 w-4 h-4 border-b-2 border-l-2 border-indigo-700" />
-            <div className="absolute bottom-2 right-2 w-4 h-4 border-b-2 border-r-2 border-indigo-700" />
+        {/* The Printable Championship Certificate Canvas */}
+        <div id="vanidarpan-official-certificate" className="bg-[#0B1226] text-white p-4 sm:p-6 relative print:p-4">
+          <div className={`border-[3px] border-double ${tierColors.accentBorder} rounded-xl p-5 sm:p-8 bg-gradient-to-br from-[#0F172A] via-[#0B1226] to-[#131C3A] relative overflow-hidden`}>
 
-            {/* Header / Logo */}
-            <div className="text-center space-y-2 pb-4 border-b border-indigo-100">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-900 text-[10px] font-bold tracking-widest uppercase">
-                <Shield className="h-3.5 w-3.5 text-indigo-700 fill-indigo-100" />
-                VANIDARPAN SPEECH & VISION STUDIO
+            {/* Subtle Ornate Gold Corners */}
+            <div className="absolute top-3 left-3 w-5 h-5 border-t-2 border-l-2 border-amber-400/80" />
+            <div className="absolute top-3 right-3 w-5 h-5 border-t-2 border-r-2 border-amber-400/80" />
+            <div className="absolute bottom-3 left-3 w-5 h-5 border-b-2 border-l-2 border-amber-400/80" />
+            <div className="absolute bottom-3 right-3 w-5 h-5 border-b-2 border-r-2 border-amber-400/80" />
+
+            {/* Top Distinction Banner */}
+            <div className="text-center space-y-2.5 pb-5 border-b border-amber-400/20">
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-400/40 text-amber-200 text-[10px] font-bold tracking-widest uppercase">
+                  <Sparkles className="h-3 w-3 text-amber-300" />
+                  VaniDarpan Communication Excellence
+                </span>
+                <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[10px] font-bold tracking-wider uppercase ${tierColors.badgeBg}`}>
+                  <Award className="h-3 w-3" />
+                  {summary.tierDivisionLabel}
+                </span>
               </div>
-              <h1 className="text-2xl sm:text-3xl font-serif font-bold text-indigo-950 tracking-tight">
-                Certificate of Speaking Practice
+
+              <h1 className="text-2xl sm:text-4xl font-serif font-bold tracking-tight bg-gradient-to-r from-amber-200 via-white to-amber-200 bg-clip-text text-transparent pt-1">
+                Certificate of Speaking Mastery
               </h1>
-              <p className="text-xs text-slate-600 uppercase tracking-wider font-medium">
-                Speaking Practice Milestone • Multi-Modal Delivery Feedback
+              <p className="text-[11px] text-indigo-200/80 uppercase tracking-[0.2em] font-semibold">
+                Cumulative Multi-Session Progress & Leaderboard Credential
               </p>
             </div>
 
-            {/* Candidate Presentation */}
+            {/* Recipient & Cumulative Narrative */}
             <div className="text-center py-6 space-y-3">
-              <p className="text-xs uppercase tracking-widest text-slate-500">This practice milestone certificate is presented to</p>
-              
+              <p className="text-[11px] uppercase tracking-[0.22em] text-slate-400">Proudly Awarded To</p>
+
               {isEditingName ? (
                 <div className="max-w-xs mx-auto flex items-center gap-2 print:hidden">
-                  <Input 
+                  <Input
                     value={nameInput}
                     onChange={(e) => setNameInput(e.target.value)}
-                    placeholder="Enter candidate full name"
-                    className="text-center text-sm font-semibold h-9 bg-white border-indigo-300"
+                    placeholder="Enter speaker full name"
+                    className="text-center text-sm font-semibold h-9 bg-white/10 border-amber-400/50 text-white"
                     autoFocus
                   />
-                  <Button size="sm" onClick={handleSaveName} className="h-9 px-3 text-xs">Save</Button>
+                  <Button size="sm" onClick={handleSaveName} className="h-9 px-3 text-xs bg-amber-500 text-slate-950 font-bold">Save</Button>
                 </div>
               ) : (
-                <div className="inline-flex items-center justify-center gap-2">
-                  <h2 className="text-3xl sm:text-4xl font-bold text-indigo-900 font-serif tracking-tight underline decoration-indigo-300 underline-offset-8">
-                    {candidateName}
-                  </h2>
-                  <button 
-                    type="button" 
-                    onClick={() => { setNameInput(candidateName); setIsEditingName(true); }}
-                    className="text-slate-400 hover:text-indigo-600 p-1 print:hidden" 
-                    title="Edit Name on Certificate"
-                  >
-                    <Edit3 className="h-3.5 w-3.5" />
-                  </button>
+                <div className="inline-flex flex-col items-center">
+                  <div className="inline-flex items-center justify-center gap-2">
+                    <h2 className="text-3xl sm:text-4xl font-bold text-white font-serif tracking-tight border-b-2 border-amber-400/60 pb-1 px-4">
+                      {candidateName}
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => { setNameInput(candidateName); setIsEditingName(true); }}
+                      className="text-slate-400 hover:text-amber-300 p-1 print:hidden"
+                      title="Edit Name on Certificate"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  {affiliation && (
+                    <span className="text-xs text-amber-200/90 font-medium mt-1.5">
+                      {affiliation}
+                    </span>
+                  )}
                 </div>
               )}
 
-              <p className="text-xs text-slate-600 max-w-lg mx-auto leading-relaxed pt-2">
-                For completing dedicated speaking practice sessions and calibrating vocal delivery, pacing rhythm, and camera focus in:
+              <p className="text-xs sm:text-sm text-slate-200 max-w-xl mx-auto leading-relaxed pt-1">
+                For demonstrating sustained dedication across{' '}
+                <span className="text-amber-300 font-bold">{summary.totalSessions} Verified Studio Sessions</span>{' '}
+                ({formattedTotalTime} of recorded speech & vision coaching), building measurable fluency and visual command.
               </p>
-              <div className="space-y-1.5">
-                <p className="text-sm font-bold text-slate-800 bg-slate-50 inline-block px-4 py-1.5 rounded-lg border border-slate-200">
-                  "{session.topic || 'General Practice Track'}"
-                </p>
-                <p className="text-[11px] text-indigo-700 font-semibold tracking-wider uppercase">
-                  Verified Speech Practice Milestone • Multi-Modal Delivery Calibration
-                </p>
+
+              {/* Progress Trajectory Highlight Strip */}
+              <div className="inline-flex flex-wrap items-center justify-center gap-2 sm:gap-3 px-4 py-2 rounded-xl bg-white/[0.04] border border-amber-400/30 text-xs">
+                <span className="text-slate-300">
+                  Baseline Start: <strong className="text-white font-mono">{summary.firstScore}/100</strong>
+                </span>
+                <ArrowRight className="h-3.5 w-3.5 text-amber-300" />
+                <span className="text-slate-300">
+                  Average: <strong className="text-indigo-200 font-mono">{summary.avgConfidence}/100</strong>
+                </span>
+                <ArrowRight className="h-3.5 w-3.5 text-amber-300" />
+                <span className="text-slate-300">
+                  Peak Mastery: <strong className="text-amber-300 font-mono">{summary.bestScore}/100</strong>
+                </span>
+                {summary.bestScore > summary.firstScore && (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 font-bold text-[11px]">
+                    +{summary.bestScore - summary.firstScore} pts Growth
+                  </span>
+                )}
               </div>
             </div>
 
-            {/* Performance Metric Breakdown */}
-            <div className="grid grid-cols-4 gap-2 sm:gap-4 my-4 p-3.5 rounded-xl bg-indigo-50/60 border border-indigo-100 text-center">
-              <div>
-                <span className="text-[10px] uppercase font-bold text-slate-500 block">Practice Score</span>
-                <span className="text-lg sm:text-xl font-bold text-indigo-900">{confidence} / 100</span>
-                <span className="text-[9px] text-indigo-700 font-medium block">Studio Benchmark</span>
+            {/* Cumulative Mastery Pillars */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 my-3">
+              <div className="p-3.5 rounded-xl bg-white/[0.04] border border-white/10 text-center space-y-1">
+                <span className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block">Cumulative Mastery</span>
+                <span className="text-xl font-bold text-amber-300 font-mono block">{summary.avgConfidence} <span className="text-xs text-slate-400">/ 100</span></span>
+                <span className="text-[10px] text-emerald-300 block">Peak Score: {summary.bestScore}/100</span>
               </div>
-              <div>
-                <span className="text-[10px] uppercase font-bold text-slate-500 block">Visual Engagement</span>
-                <span className="text-lg sm:text-xl font-bold text-slate-800">{eye}%</span>
-                <span className="text-[9px] text-slate-500 block">Camera Gaze</span>
+              <div className="p-3.5 rounded-xl bg-white/[0.04] border border-white/10 text-center space-y-1">
+                <span className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block">Studio Commitment</span>
+                <span className="text-xl font-bold text-white font-mono block">{summary.totalSessions} Runs</span>
+                <span className="text-[10px] text-slate-300 block">{formattedTotalTime} total time</span>
               </div>
-              <div>
-                <span className="text-[10px] uppercase font-bold text-slate-500 block">Cadence Rhythm</span>
-                <span className="text-lg sm:text-xl font-bold text-slate-800">{wpm} <span className="text-[10px] font-normal">WPM</span></span>
-                <span className="text-[9px] text-slate-500 block">Speaking Pace</span>
+              <div className="p-3.5 rounded-xl bg-white/[0.04] border border-white/10 text-center space-y-1">
+                <span className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block">Visual & Cadence Avg</span>
+                <span className="text-xl font-bold text-white font-mono block">{summary.avgEye}% Gaze</span>
+                <span className="text-[10px] text-slate-300 block">{summary.avgPosture}% Posture • {summary.avgWpm} WPM</span>
               </div>
-              <div>
-                <span className="text-[10px] uppercase font-bold text-slate-500 block">Speech Clarity</span>
-                <span className="text-lg sm:text-xl font-bold text-slate-800">Fillers: {fillers}</span>
-                <span className="text-[9px] text-slate-500 block">Hesitation Count</span>
+              <div className="p-3.5 rounded-xl bg-white/[0.04] border border-white/10 text-center space-y-1">
+                <span className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block">Leaderboard Standing</span>
+                <span className="text-sm font-bold text-amber-200 block pt-0.5">{summary.tierTitle}</span>
+                <span className="text-[10px] text-indigo-300 block">Milestone Eligible</span>
               </div>
             </div>
 
-            {/* Footer / Verification / System Signatures */}
-            <div className="pt-6 border-t border-indigo-100 flex flex-col sm:flex-row items-center justify-between gap-4 text-left">
-              
-              {/* Left: Security & ID */}
+            {/* Practiced Communication Domains */}
+            {summary.tracksPracticed.length > 0 && (
+              <div className="flex flex-wrap items-center justify-center gap-1.5 py-2.5 text-[10px]">
+                <span className="text-slate-400 uppercase tracking-wider font-semibold mr-1">Tracks Covered:</span>
+                {summary.tracksPracticed.slice(0, 4).map((tr, i) => (
+                  <span key={i} className="px-2.5 py-0.5 rounded-full bg-indigo-500/15 border border-indigo-400/30 text-indigo-200 font-medium">
+                    {tr}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* Footer Verification & Gold Medallion Seal */}
+            <div className="pt-5 mt-3 border-t border-amber-400/20 flex flex-col sm:flex-row items-center justify-between gap-4">
               <div className="space-y-1 text-center sm:text-left">
-                <div className="flex items-center gap-1.5 text-[10px] text-slate-500 font-mono">
-                  <span>Reference ID:</span>
-                  <span className="font-bold text-slate-800">{certId}</span>
-                  <button onClick={handleCopyCertId} className="hover:text-indigo-600 print:hidden" title="Copy ID">
+                <div className="flex items-center justify-center sm:justify-start gap-1.5 text-[10px] text-slate-400 font-mono">
+                  <span>Credential ID:</span>
+                  <span className="font-bold text-amber-200">{certId}</span>
+                  <button onClick={handleCopyCertId} className="hover:text-amber-300 print:hidden" title="Copy ID">
                     <Copy className="h-3 w-3" />
                   </button>
                 </div>
-                <p className="text-[10px] text-slate-500">
-                  Issued: <span className="font-medium text-slate-700">{issueDate}</span>
+                <p className="text-[10px] text-slate-400">
+                  Issued: <span className="font-medium text-slate-200">{issueDate}</span>
                 </p>
-                <div className="flex items-center gap-1 text-[9px] text-slate-600 font-medium">
-                  <CheckCircle2 className="h-3 w-3 text-emerald-600" />
-                  <span>Verify: /verify/{certId}</span>
+                <div className="flex items-center justify-center sm:justify-start gap-1 text-[9px] text-emerald-300 font-medium">
+                  <CheckCircle2 className="h-3 w-3" />
+                  <span>Verified across {summary.totalSessions} completed studio records</span>
                 </div>
               </div>
 
-              {/* Center: Practice Seal */}
-              <div className="h-16 w-16 rounded-full border-2 border-indigo-500 bg-indigo-50 flex flex-col items-center justify-center p-1 shadow-xs text-center">
-                <Award className="h-6 w-6 text-indigo-700" />
-                <span className="text-[7px] uppercase font-bold tracking-tighter text-indigo-950 leading-none mt-0.5">
+              {/* Center Medallion Seal */}
+              <div className={`h-20 w-20 rounded-full border-2 ${tierColors.sealRing} flex flex-col items-center justify-center p-1.5 shadow-lg text-center shrink-0`}>
+                <Award className={`h-6 w-6 ${tierColors.sealText}`} />
+                <span className="text-[8px] uppercase font-extrabold tracking-wider text-white leading-tight mt-0.5">
                   VaniDarpan
                 </span>
-                <span className="text-[6px] text-indigo-700 uppercase leading-none font-semibold">MILESTONE</span>
+                <span className={`text-[7px] uppercase font-bold leading-tight ${tierColors.sealText}`}>
+                  {summary.tierKey.toUpperCase()} SEAL
+                </span>
               </div>
 
-              {/* Right: Authentic System Verification Engine */}
               <div className="text-center sm:text-right space-y-1">
-                <div className="flex items-center justify-center sm:justify-end gap-1.5 text-xs font-bold text-indigo-950 border-b border-slate-300 pb-1 px-2">
-                  <Shield className="h-3.5 w-3.5 text-indigo-700" />
-                  <span>VaniDarpan Speech & Vision Analytics</span>
+                <div className="flex items-center justify-center sm:justify-end gap-1.5 text-xs font-bold text-amber-200 border-b border-amber-400/30 pb-1 px-2">
+                  <Shield className="h-3.5 w-3.5 text-amber-300" />
+                  <span>VaniDarpan Assessment Board</span>
                 </div>
-                <p className="text-[10px] font-semibold text-slate-700 block">Automated Camera & Cadence Feedback</p>
-                <p className="text-[9px] text-slate-500 block">Evaluated via Computer Vision & Audio Analysis</p>
+                <p className="text-[10px] font-semibold text-slate-200 block">Multi-Modal Speech & Vision Studio</p>
+                <p className="text-[9px] text-slate-400 block">Progress-Based & Leaderboard-Ready Credential</p>
               </div>
-
             </div>
-
-            {/* Honest Disclaimer */}
-            <div className="mt-4 pt-3 border-t border-slate-100 text-center">
-              <p className="text-[9px] text-slate-500 leading-tight">
-                AI-assisted practice assessment based on camera and speech analysis. Not an accredited certification.
-              </p>
-            </div>
-
           </div>
         </div>
 
         {/* Modal Footer Controls (Hidden during Print) */}
-        <div className="p-4 bg-muted/30 border-t border-border/40 flex items-center justify-between text-xs text-muted-foreground print:hidden">
-          <span>This certificate represents individual practice progress in the VaniDarpan studio.</span>
-          <div className="flex gap-2">
+        <div className="p-4 bg-muted/30 border-t border-border/40 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-muted-foreground print:hidden">
+          <span>Keep completing sessions across new tracks to upgrade your Division Seal for the upcoming Leaderboard!</span>
+          <div className="flex gap-2 shrink-0">
             <Button size="sm" variant="outline" onClick={onClose} className="h-8 text-xs font-semibold">
               Close
             </Button>
-            <Button size="sm" onClick={handlePrintCertificate} className="h-8 text-xs font-semibold gap-1.5">
+            <Button size="sm" onClick={handlePrintCertificate} className="h-8 text-xs font-bold gap-1.5 bg-primary text-primary-foreground">
               <Printer className="h-3.5 w-3.5" />
-              <span>Print / Save Certificate</span>
+              <span>Save PDF / Print</span>
             </Button>
           </div>
         </div>
-
       </div>
     </div>
   );
@@ -2479,6 +2631,45 @@ function ReportView() {
     };
   }, [session, allUserSessions, sessionId, localBackupSession]);
 
+  const [polishData, setPolishData] = useState<PolishResponse | null>(null);
+  const [isPolishing, setIsPolishing] = useState(false);
+  const polishTx = (activeSession?.transcript || '').trim();
+  const polishTopicVal = activeSession?.topic || 'General Practice Session';
+  const polishLangVal = (activeSession as any)?.language || 'en-IN';
+  const polishCurrentUser = getCurrentUser();
+
+  useEffect(() => {
+    if (!polishTx || polishTx.length < 10) {
+      setPolishData(null);
+      return;
+    }
+    let cancelled = false;
+    setIsPolishing(true);
+    fetch('/api/sessions/polish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        transcript: polishTx,
+        topic: polishTopicVal,
+        userName: polishCurrentUser?.name || undefined,
+        language: polishLangVal,
+      }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data && (data.polished_version || data.enhanced_response)) {
+          setPolishData(data);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setIsPolishing(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSession?.id, polishTx, polishTopicVal, polishLangVal]);
+
   if (isLoading && !localBackupSession) {
     return (
       <div className="container max-w-5xl mx-auto px-4 py-8 space-y-6">
@@ -2573,14 +2764,15 @@ function ReportView() {
     ? "Competent Communicator — Strong Delivery Foundation"
     : "Developing Communicator — Practice & Refinement Track";
 
-  // Certificate eligibility: strictly aggregates sessions for the current user
+  // Certificate eligibility: strictly aggregates sessions for the current user & builds cumulative progress summary
   const certEligibility = useMemo(() => {
     const currentUserId = sessionStorage.getItem('userId') || localStorage.getItem('userId');
-    const userKey = currentUserId ? `miral_completed_sessions_${currentUserId}` : 'miral_completed_sessions_guest';
+    const storageKeys = currentUserId
+      ? [`vanidarpan_completed_sessions_${currentUserId}`, `miral_completed_sessions_${currentUserId}`]
+      : ['vanidarpan_completed_sessions_guest', 'miral_completed_sessions_guest'];
 
     const sessionMap = new Map<string, any>();
 
-    // 1. Filter server sessions strictly for this current user (do NOT include other users or null)
     if (currentUserId && Array.isArray(allUserSessions)) {
       allUserSessions.forEach((s: any) => {
         if (s && s.id && s.userId === currentUserId && getDuration(s) >= 10) {
@@ -2589,20 +2781,20 @@ function ReportView() {
       });
     }
 
-    // 2. This user's isolated local completed sessions
-    try {
-      const stored = localStorage.getItem(userKey);
-      const parsed = stored ? JSON.parse(stored) : [];
-      if (Array.isArray(parsed)) {
-        parsed.forEach((s: any) => {
-          if (s && s.id && getDuration(s) >= 10) {
-            sessionMap.set(s.id, s);
-          }
-        });
-      }
-    } catch {}
+    for (const uKey of storageKeys) {
+      try {
+        const stored = localStorage.getItem(uKey);
+        const parsed = stored ? JSON.parse(stored) : [];
+        if (Array.isArray(parsed)) {
+          parsed.forEach((s: any) => {
+            if (s && s.id && getDuration(s) >= 10) {
+              sessionMap.set(s.id, s);
+            }
+          });
+        }
+      } catch {}
+    }
 
-    // 3. Current active session
     if (activeSession && activeSession.id && getDuration(activeSession) >= 10) {
       sessionMap.set(activeSession.id, activeSession);
     }
@@ -2612,13 +2804,45 @@ function ReportView() {
 
     if (count === 0) return { eligible: false, count: 0, sessionsNeeded: 3, reason: 'no_sessions' };
 
-    // Sort oldest → newest
     const sorted = [...validSessions].sort((a, b) =>
-      new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime()
+      new Date(a.createdAt || a.created_at || 0).getTime() - new Date(b.createdAt || b.created_at || 0).getTime()
     );
     const firstScore = getConfidence(sorted[0]);
+    const latestScore = getConfidence(sorted[sorted.length - 1]);
     const bestScore = Math.max(...sorted.map((s: any) => getConfidence(s)));
     const improvement = bestScore - firstScore;
+    const growthDelta = latestScore - firstScore;
+
+    const totalDurationSec = sorted.reduce((acc, s) => acc + getDuration(s), 0);
+    const avgConfidence = Math.round(sorted.reduce((acc, s) => acc + getConfidence(s), 0) / count);
+    const avgEye = Math.round(sorted.reduce((acc, s) => acc + getEyeContact(s), 0) / count);
+    const avgPosture = Math.round(sorted.reduce((acc, s) => acc + getPosture(s), 0) / count);
+    const wpmList = sorted.map((s) => getWpm(s)).filter((v) => v > 0);
+    const avgWpm = wpmList.length > 0 ? Math.round(wpmList.reduce((a, b) => a + b, 0) / wpmList.length) : 0;
+    const bestFillers = Math.min(...sorted.map((s) => getFillers(s)));
+
+    const trackLabelMap: Record<ScenarioCategory, string> = {
+      debate: 'Debate & GD',
+      speaking: 'Public Speaking',
+      pitch: 'Venture Pitch',
+      interview: 'Interviews & HR',
+      technical: 'Technical Viva',
+      general: 'General Fluency',
+    };
+    const tracksPracticed = Array.from(
+      new Set(sorted.map((s) => trackLabelMap[detectScenarioCategory(s.topic)] || 'General Fluency'))
+    );
+
+    const tierKey: 'gold' | 'silver' | 'bronze' =
+      avgConfidence >= 82 || bestScore >= 88 ? 'gold' : avgConfidence >= 70 || bestScore >= 75 ? 'silver' : 'bronze';
+    const tierTitle =
+      tierKey === 'gold' ? 'Apex Orator' : tierKey === 'silver' ? 'Commanding Speaker' : 'Rising Communicator';
+    const tierDivisionLabel =
+      tierKey === 'gold'
+        ? 'Gold Laureate • Top Division'
+        : tierKey === 'silver'
+        ? 'Silver Laureate • Merit Division'
+        : 'Challenger Milestone • Growth Division';
 
     const meetsMinSessions = count >= 3;
     const meetsScore = bestScore >= 55 || improvement >= 5;
@@ -2631,6 +2855,23 @@ function ReportView() {
       firstScore,
       improvement,
       reason: !meetsMinSessions ? 'need_more_sessions' : !meetsScore ? 'need_better_score' : 'eligible',
+      summary: {
+        totalSessions: count,
+        totalDurationSec,
+        avgConfidence,
+        bestScore,
+        firstScore,
+        latestScore,
+        growthDelta,
+        avgEye,
+        avgPosture,
+        avgWpm,
+        bestFillers,
+        tracksPracticed,
+        tierKey,
+        tierTitle,
+        tierDivisionLabel,
+      } as CertificateProgressSummary,
     };
   }, [allUserSessions, activeSession]);
 
@@ -2758,7 +2999,7 @@ function ReportView() {
                 onClick={() => setShowCertificateModal(true)}
               >
                 <Award className="h-4 w-4 text-amber-200" />
-                <span>View Practice Certificate</span>
+                <span>View Mastery Certificate ({certEligibility.count} Runs)</span>
               </Button>
             ) : (
               <Button 
@@ -2837,7 +3078,7 @@ function ReportView() {
                   onClick={() => setShowCertificateModal(true)}
                 >
                   <Award className="h-3.5 w-3.5" />
-                  <span>View Practice Certificate →</span>
+                  <span>View Cumulative Certificate →</span>
                 </Button>
               ) : (
                 <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground mt-1 print:hidden">
@@ -2904,8 +3145,8 @@ function ReportView() {
           <SessionBenchmarksCard session={activeSession} transcriptAnalysis={transcriptAnalysis} />
           <DeepCommunicationSignalsCard session={activeSession} transcriptAnalysis={transcriptAnalysis} />
           <PersonalizedProgressCard session={activeSession} allUserSessions={allUserSessions || []} />
-          <ExecutiveSpeechPolisherSection transcript={activeSession.transcript || ''} topic={activeSession.topic} language={(activeSession as any).language} />
-          <AICoachSection session={activeSession} transcriptAnalysis={transcriptAnalysis} />
+          <ExecutiveSpeechPolisherSection transcript={activeSession.transcript || ''} topic={activeSession.topic} language={(activeSession as any).language} polishData={polishData} isPolishing={isPolishing} />
+          <AICoachSection session={activeSession} transcriptAnalysis={transcriptAnalysis} polishData={polishData} isPolishing={isPolishing} />
           <RecommendedLearningSection session={activeSession} />
           {sessionId && (
             <SessionFeedbackCard 

@@ -1314,16 +1314,16 @@ async def export_tpo_csv(
         "Data Source",
         "Roll Number",
         "Full Name",
-        "Branch",
+        "Department",
         "Batch Year",
         "Section",
-        "Mock Sessions Completed",
-        "Composite Readiness Score (%)",
-        "Camera Eye-Contact (%)",
-        "Speaking Cadence (WPM)",
+        "Sessions Completed",
+        "Overall Score (%)",
+        "Eye Contact (%)",
+        "Speaking Speed (WPM)",
         "Avg Fillers (/session)",
-        "Placement Tier",
-        "NBA PO10 Compliance Status",
+        "Performance Tier",
+        "Milestone Certificate Status",
     ])
 
     for s in filtered:
@@ -1340,7 +1340,7 @@ async def export_tpo_csv(
             s["wpm"],
             s["filler_count"],
             s["tier"],
-            "Attained" if s["readiness_score"] >= 70 else "In Progress",
+            "Unlocked" if (s["sessions_completed"] >= 3 and s["readiness_score"] >= 55) else "In Progress",
         ])
 
     return Response(

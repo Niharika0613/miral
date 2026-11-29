@@ -645,34 +645,34 @@ export default function Home() {
               <div className="space-y-3 max-w-2xl text-left">
                 <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 bg-indigo-100/60 dark:bg-indigo-950/60 text-xs font-semibold">
                   <Building2 className="h-3.5 w-3.5" />
-                  <span>University Placement Cells & TPO Leadership</span>
+                  <span>Colleges • Schools • Debate &amp; Speech Academies</span>
                 </div>
 
                 <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight leading-tight">
-                  Institutional Placement & TPO Intelligence Suite
+                  Schools, Colleges &amp; Leadership Portal
                 </h2>
 
                 <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Equip campus placement coordinators with aggregated cohort communication readiness, 2D branch competency heatmaps, and downloadable candidate recruiter dossiers.
+                  Help placement cells, school debate clubs, and faculty teams track speaking growth, run communication competitions, and share verified mastery certificates—using existing computers and phones.
                 </p>
 
                 {/* Core Capabilities */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 text-xs text-slate-700 dark:text-slate-300 font-medium">
                   <div className="flex items-center gap-2">
                     <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    <span>2D Department Competency Heatmaps</span>
+                    <span>Department &amp; Class Skill Overview</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    <span>Day-1 Recruiter Ready Triage (80%+ Target)</span>
+                    <span>4-Week Campus Pilot (Up to 100 Speakers)</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    <span>1-Click Recruiter Dossier CSV Exports</span>
+                    <span>One-Click CSV Progress Reports</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    <span>Automated Remedial Drill Assignments</span>
+                    <span>100% Private (No Video Stored on Servers)</span>
                   </div>
                 </div>
               </div>
@@ -685,41 +685,42 @@ export default function Home() {
                 
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Access TPO Portal
+                    Campus &amp; Institution Portal
                   </h3>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    Authorized placement officer workspace with one-click demo preview.
+                    Create your campus access passkey or view live speaker progress.
                   </p>
                 </div>
 
-                <Link href="/tpo">
-                  <Button className="w-full text-xs font-semibold h-10 gap-2 bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition-transform hover:scale-[1.02]">
-                    <Building2 className="h-4 w-4" />
-                    <span>Open Institutional TPO Portal</span>
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </Button>
-                </Link>
-
-                <div className="text-[10px] text-slate-400 font-mono">
-                  Sample Cohort Telemetry • NAAC Ready
+                <div className="space-y-2">
+                  <Link href="/tpo">
+                    <Button className="w-full text-xs font-semibold h-10 gap-2 bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition-transform hover:scale-[1.02]">
+                      <Building2 className="h-4 w-4" />
+                      <span>Open Institutional Portal</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Button>
+                  </Link>
+                  <Link href="/pricing" className="block text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline pt-0.5">
+                    Compare Plans &amp; 4-Week Pilot →
+                  </Link>
                 </div>
               </div>
 
             </div>
 
-            {/* Quick Cohort Stats Strip */}
+            {/* Standard Campus Highlights */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-4 border-t border-slate-200/80 dark:border-slate-800 text-left">
               <div className="space-y-0.5">
-                <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Batch Candidates Monitored</span>
-                <div className="text-lg font-bold font-mono text-slate-900 dark:text-white">1,480 Candidates</div>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Lab Hardware Requirement</span>
+                <div className="text-base font-bold font-mono text-slate-900 dark:text-white">Works on Any PC or Phone</div>
               </div>
               <div className="space-y-0.5">
-                <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Campus Readiness Index</span>
-                <div className="text-lg font-bold font-mono text-emerald-600 dark:text-emerald-400">77.4% (Day-1 Ready)</div>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Campus Pilot Wave</span>
+                <div className="text-base font-bold font-mono text-emerald-600 dark:text-emerald-400">4-Week Guided Pilot</div>
               </div>
               <div className="space-y-0.5">
-                <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Mock Practice Volume</span>
-                <div className="text-lg font-bold font-mono text-indigo-600 dark:text-indigo-400">6,840+ Sessions</div>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Starting School / Batch License</span>
+                <div className="text-base font-bold font-mono text-indigo-600 dark:text-indigo-400">From ₹12,000 / sem</div>
               </div>
             </div>
 

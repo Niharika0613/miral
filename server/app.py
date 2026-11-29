@@ -8,7 +8,8 @@ from datetime import datetime
 import time
 import json
 import os
-from typing import Optional, Set
+from typing import Optional, Set, Dict, Deque
+from collections import defaultdict, deque
 
 import numpy as np
 import requests
@@ -75,6 +76,53 @@ def create_app() -> FastAPI:
             }
         )
     
+    # Lightweight sliding-window rate limiter & HTTP security headers middleware (₹0 infra overhead)
+    _rate_buckets: Dict[str, Deque[float]] = defaultdict(deque)
+    _rate_last_prune = [0.0]
+
+    def _get_client_ip(req: Request) -> str:
+        fwd = req.headers.get("x-forwarded-for")
+        if fwd:
+            return fwd.split(",")[0].strip()
+        return req.client.host if req.client else "unknown"
+
+    @app.middleware("http")
+    async def security_and_rate_limit(request: Request, call_next):
+        path = request.url.path
+        if path.startswith("/api"):
+            now = time.time()
+            # Prune stale keys periodically to bound memory
+            if now - _rate_last_prune[0] > 300:
+                stale = [k for k, q in _rate_buckets.items() if not q or (now - q[-1]) > 120]
+                for k in stale:
+                    _rate_buckets.pop(k, None)
+                _rate_last_prune[0] = now
+
+            ip = _get_client_ip(request)
+            if "/sessions/polish" in path or "/coaching" in path:
+                bucket_key, limit, window = f"ai:{ip}", 100, 60.0
+            elif "/auth" in path:
+                bucket_key, limit, window = f"auth:{ip}", 80, 60.0
+            else:
+                bucket_key, limit, window = f"api:{ip}", 450, 60.0
+
+            q = _rate_buckets[bucket_key]
+            while q and (now - q[0]) > window:
+                q.popleft()
+            if len(q) >= limit:
+                return JSONResponse(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    content={"message": "Too many requests in a short window. Please wait a few seconds and retry."},
+                )
+            q.append(now)
+
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("X-XSS-Protection", "1; mode=block")
+        return response
+
     # Request logging middleware
     @app.middleware("http")
     async def log_requests(request: Request, call_next):

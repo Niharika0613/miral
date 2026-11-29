@@ -1062,7 +1062,7 @@ export default function Practice() {
               {liveWordCount} words
             </Badge>
             <Badge variant="outline" className="text-[10px] text-emerald-600 dark:text-emerald-400 border-emerald-500/30 bg-emerald-500/5">
-              Campus Pilot • Unlimited
+              4-Week Launch Pilot
             </Badge>
           </div>
         </CardHeader>

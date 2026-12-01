@@ -109,6 +109,8 @@ class LiveFeedbackRequest(BaseModel):
     isInFrame: Optional[bool] = True
     language: Optional[str] = "en-IN"
     userId: Optional[str] = None
+    targetRole: Optional[str] = None
+    accountTrack: Optional[str] = None
 
 class LiveFeedbackResponse(BaseModel):
     summary: str
@@ -123,6 +125,8 @@ class SpeechPolishRequest(BaseModel):
     topic: Optional[str] = "General Practice Session"
     userName: Optional[str] = None
     language: Optional[str] = "en-IN"
+    targetRole: Optional[str] = None
+    accountTrack: Optional[str] = None
 
 
 class UserProfileUpdate(BaseModel):

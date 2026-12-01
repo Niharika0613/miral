@@ -98,7 +98,7 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/hooks/use-toast';
-import { getCurrentUser } from '@/utils/auth';
+import { getCurrentUser, getUserProfileMeta } from '@/utils/auth';
 import type { Session } from '@shared/schema';
 
 // Safe metric extraction helper
@@ -213,24 +213,49 @@ interface AICoachSectionProps {
   isPolishing?: boolean;
 }
 
-type ScenarioCategory = 'debate' | 'speaking' | 'pitch' | 'interview' | 'technical' | 'general';
+type ScenarioCategory =
+  | 'educator'
+  | 'technical'
+  | 'interview'
+  | 'debate'
+  | 'pitch'
+  | 'leadership'
+  | 'speaking'
+  | 'general';
 
-function detectScenarioCategory(topic?: string | null): ScenarioCategory {
-  const lower = (topic || '').toLowerCase();
-  if (/\b(debate|motion|mun|gd|group discussion|roundtable|rebuttal|extempore|panel discussion)\b/.test(lower)) {
-    return 'debate';
-  }
-  if (/\b(keynote|public speaking|speech|welcome|farewell|assembly|elocution|storytelling|presentation|anchor|emcee|toast)\b/.test(lower)) {
-    return 'speaking';
-  }
-  if (/\b(pitch|startup|investor|demo day|founder|sales|client|negotiation)\b/.test(lower)) {
-    return 'pitch';
-  }
-  if (/\b(hr|interview|self-intro|self introduction|placement|behavioral|behavioural|campus)\b/.test(lower)) {
-    return 'interview';
-  }
-  if (/\b(viva|capstone|system design|coding|software engineering|architecture|backend|frontend|technical interview|sde|algorithm)\b/.test(lower)) {
-    return 'technical';
+function detectScenarioCategory(
+  topic?: string | null,
+  targetRole?: string | null,
+  accountTrack?: string | null
+): ScenarioCategory {
+  const candidates = [topic || '', `${targetRole || ''} ${accountTrack || ''}`];
+  for (let i = 0; i < candidates.length; i++) {
+    const lower = candidates[i].toLowerCase();
+    if (!lower.trim()) continue;
+    if (i === 1 && /\b(faculty|educator|professor|trainer|academic)\b/.test(lower)) {
+      return 'educator';
+    }
+    if (/\b(professor|faculty|lecturer|teacher|teaching|classroom|pedagogy|academic|convocation|hod|dean|seminar|welcome address)\b/.test(lower)) {
+      return 'educator';
+    }
+    if (/\b(debate|motion|mun|gd|group discussion|roundtable|rebuttal|extempore|panel discussion)\b/.test(lower)) {
+      return 'debate';
+    }
+    if (/\b(viva|capstone|system design|coding|software engineering|architecture|backend|frontend|technical interview|technical round|sde|algorithm|devops|database)\b/.test(lower)) {
+      return 'technical';
+    }
+    if (/\b(pitch|startup|investor|demo day|founder|sales|client|negotiation|hackathon|fundraising)\b/.test(lower)) {
+      return 'pitch';
+    }
+    if (/\b(leadership|management|manager|product manager|pm case|executive brief|townhall|stakeholder|strategy|director|team lead)\b/.test(lower)) {
+      return 'leadership';
+    }
+    if (/\b(hr|interview|self-intro|self introduction|placement|behavioral|behavioural|campus|recruiter|hiring)\b/.test(lower)) {
+      return 'interview';
+    }
+    if (/\b(keynote|public speaking|speech|welcome|farewell|assembly|storytelling|presentation|anchor|emcee|toast|elocution)\b/.test(lower)) {
+      return 'speaking';
+    }
   }
   return 'general';
 }
@@ -248,18 +273,28 @@ interface ScenarioBenchmarkSpec {
 
 function getScenarioBenchmarks(category: ScenarioCategory, durationSec: number): ScenarioBenchmarkSpec & { maxFillersAllowed: number } {
   const specs: Record<ScenarioCategory, ScenarioBenchmarkSpec> = {
+    educator: {
+      trackLabel: 'Faculty Lecture, Teaching & Academic Seminar',
+      targetEye: 75,
+      targetPosture: 78,
+      wpmMin: 115,
+      wpmMax: 142,
+      maxFillersPerMin: 1.0,
+      targetConfidence: 78,
+      rationale: 'Academic talks and faculty lectures maximize student comprehension at a calm 115-142 WPM with intuitive framing and steady room/camera scan.',
+    },
     debate: {
       trackLabel: 'Debate, MUN & Group Discussion',
       targetEye: 75,
       targetPosture: 80,
       wpmMin: 135,
-      wpmMax: 160,
+      wpmMax: 162,
       maxFillersPerMin: 1.5,
       targetConfidence: 78,
-      rationale: 'Debates reward persuasive energy (135-160 WPM), unshakeable upright posture, and steady eye contact through rebuttals.',
+      rationale: 'Debates reward persuasive energy (135-162 WPM), unshakeable upright posture, and steady eye contact through rebuttals.',
     },
     speaking: {
-      trackLabel: 'Public Speaking, Keynote & Speech',
+      trackLabel: 'Public Speaking, Keynote & Stage Address',
       targetEye: 75,
       targetPosture: 80,
       wpmMin: 120,
@@ -272,11 +307,21 @@ function getScenarioBenchmarks(category: ScenarioCategory, durationSec: number):
       trackLabel: 'Startup Pitch & Persuasion',
       targetEye: 80,
       targetPosture: 80,
-      wpmMin: 140,
+      wpmMin: 138,
       wpmMax: 165,
       maxFillersPerMin: 1.0,
       targetConfidence: 82,
       rationale: 'Short pitches leave zero room for hesitation glitches; strong visual lock (80%+) and crisp pace build instant trust.',
+    },
+    leadership: {
+      trackLabel: 'Leadership, Management & Product Strategy',
+      targetEye: 78,
+      targetPosture: 80,
+      wpmMin: 125,
+      wpmMax: 150,
+      maxFillersPerMin: 1.2,
+      targetConfidence: 80,
+      rationale: 'Leadership briefings pair bottom-line-up-front clarity with measured 125-150 WPM pacing and composed posture.',
     },
     interview: {
       trackLabel: 'HR, Admissions & Placement Interview',
@@ -292,17 +337,17 @@ function getScenarioBenchmarks(category: ScenarioCategory, durationSec: number):
       trackLabel: 'Technical Viva & Architecture Defense',
       targetEye: 70,
       targetPosture: 75,
-      wpmMin: 125,
+      wpmMin: 122,
       wpmMax: 150,
       maxFillersPerMin: 1.5,
       targetConfidence: 76,
-      rationale: 'Complex technical reasoning is clearest at a controlled 125-150 WPM so listeners can follow your trade-offs.',
+      rationale: 'Complex technical reasoning is clearest at a controlled 122-150 WPM so listeners can follow engineering trade-offs.',
     },
     general: {
       trackLabel: 'Universal Communication & Fluency',
       targetEye: 75,
       targetPosture: 75,
-      wpmMin: 130,
+      wpmMin: 125,
       wpmMax: 155,
       maxFillersPerMin: 1.5,
       targetConfidence: 75,
@@ -313,6 +358,44 @@ function getScenarioBenchmarks(category: ScenarioCategory, durationSec: number):
   const mins = Math.max(0.5, (durationSec || 30) / 60);
   const maxFillersAllowed = Math.max(1, Math.round(mins * spec.maxFillersPerMin));
   return { ...spec, maxFillersAllowed };
+}
+
+function getDefaultRoleTips(category: ScenarioCategory): string[] {
+  const map: Record<ScenarioCategory, string[]> = {
+    educator: [
+      'Open complex explanations with a 1-sentence intuitive analogy before introducing formal definitions.',
+      'Pause 1-2 seconds after core rules or questions so learners absorb ideas naturally.',
+    ],
+    technical: [
+      'Structure technical answers with PREP: Point -> Engineering Reason -> Trade-off Example -> Outcome.',
+      'State WHY each layer or stack component was chosen over alternatives rather than listing names.',
+    ],
+    interview: [
+      'Spend 55%+ of STAR examples on actions YOU personally led and one quantified result.',
+      'Start answers with a 1-sentence headline directly addressing the question before details.',
+    ],
+    debate: [
+      'State an unambiguous stance in the first 10 seconds backed by a real-world precedent.',
+      'Acknowledge the strongest opposing point cleanly before explaining why your side holds greater weight.',
+    ],
+    pitch: [
+      'Lead with who feels urgent friction today before describing features or technology.',
+      'Lock 80%+ camera gaze across your final milestone ask instead of trailing off.',
+    ],
+    leadership: [
+      'Lead briefings with BLUF (Bottom Line Up Front), then group supporting rationale into two or three pillars.',
+      'Name constraints, trade-offs, and concrete next-step owners clearly.',
+    ],
+    speaking: [
+      'Open with a vivid contrast or question for the room rather than routine pleasantries alone.',
+      'Slow slightly before your closing takeaway and hold 1 silent second for emphasis.',
+    ],
+    general: [
+      'State your central point in one crisp sentence before adding supporting background.',
+      'Trade crutch fillers ("um", "like", "basically") for a quiet 1-second breath between thoughts.',
+    ],
+  };
+  return map[category] || map.general;
 }
 
 function AICoachSection({ session, transcriptAnalysis: externalAnalysis, polishData, isPolishing }: AICoachSectionProps) {
@@ -331,7 +414,11 @@ function AICoachSection({ session, transcriptAnalysis: externalAnalysis, polishD
 
   const storedFillers = getFillers(session);
   const fillers = Math.max(storedFillers, analysis.totalCount);
-  const scenarioCategory = useMemo(() => detectScenarioCategory(topic), [topic]);
+  const userMeta = getUserProfileMeta(getCurrentUser()?.id);
+  const scenarioCategory = useMemo(
+    () => detectScenarioCategory(topic, userMeta?.targetRole, userMeta?.accountTrack),
+    [topic, userMeta?.targetRole, userMeta?.accountTrack]
+  );
   const scenarioBenchmarks = useMemo(
     () => getScenarioBenchmarks(scenarioCategory, duration),
     [scenarioCategory, duration]
@@ -350,7 +437,37 @@ function AICoachSection({ session, transcriptAnalysis: externalAnalysis, polishD
 
     const dynamicPhrase = aiModelPhrase || enhancedLead;
 
-    if (scenarioCategory === 'interview') {
+    if (scenarioCategory === 'educator') {
+      return {
+        badge: "Faculty Lecture & Academic Pedagogy Track",
+        frameworkTitle: "Intuition -> Concept -> Illustration -> Check-In Blueprint",
+        description: "High-clarity educators anchor abstract material with everyday intuition, calm comprehension pacing, and reflective questions:",
+        steps: aiSteps || [
+          { label: "1. Intuitive Hook", detail: "Spark curiosity with a 1-sentence real problem or campus analogy before definitions." },
+          { label: "2. Scaffolded Core", detail: "Break core principles into two or three clear logical steps without jargon overload." },
+          { label: "3. Concrete Example", detail: "Connect theory immediately to an everyday phenomenon, diagram, or practical case." },
+          { label: "4. Check-In Pause", detail: "Pause 1-2 seconds after key formulas and pose one thinking prompt to engage listeners." },
+        ],
+        goldenPhrase: dynamicPhrase || `Structure Pattern: "[Intuitive Problem] -> [2-3 Core Principles] -> [Practical Classroom Example] -> [Reflective Question]."`,
+        isAiPhrase: Boolean(dynamicPhrase),
+        executiveTip: "Maintain 115-142 WPM during dense explanations so listeners can take notes while staying connected to your voice."
+      };
+    } else if (scenarioCategory === 'leadership') {
+      return {
+        badge: "Leadership, Product & Management Track",
+        frameworkTitle: "BLUF Executive Framing (Decision -> Rationale -> Risk -> Owner)",
+        description: "Decision-makers build immediate alignment by stating conclusions upfront, surfacing constraints, and assigning owners:",
+        steps: aiSteps || [
+          { label: "1. Bottom Line Up Front", detail: "State the core recommendation, goal, or trade-off in your opening sentence." },
+          { label: "2. Strategic Pillars", detail: "Back your recommendation with two to three crisp evidence pillars." },
+          { label: "3. Constraints & Risk", detail: "Acknowledge realistic execution risks or resource trade-offs proactively." },
+          { label: "4. Decision & Owner", detail: "Close by specifying next checkpoints, owners, and success criteria." },
+        ],
+        goldenPhrase: dynamicPhrase || `Structure Pattern: "[Recommended Decision] -> [2 Supporting Pillars + Data] -> [Mitigated Risk] -> [Next Owner & Date]."`,
+        isAiPhrase: Boolean(dynamicPhrase),
+        executiveTip: "Keep pacing composed at 125-150 WPM and avoid burying the core decision at the end of background context."
+      };
+    } else if (scenarioCategory === 'interview') {
       return {
         badge: "Interview & Personal Narrative Track",
         frameworkTitle: "Structured Narrative & Evidence Blueprint (Context → Action → Result)",
@@ -431,9 +548,11 @@ function AICoachSection({ session, transcriptAnalysis: externalAnalysis, polishD
   // Multi-Modal Diagnostics (100% Scenario-Calibrated — never leaks interview assumptions into debates or speeches)
   const diagnostics = useMemo(() => {
     const scenarioNameMap: Record<ScenarioCategory, string> = {
+      educator: 'lectures and teaching talks',
       debate: 'debates and discussions',
       speaking: 'speeches and presentations',
       pitch: 'pitches and persuasion talks',
+      leadership: 'leadership briefings and reviews',
       interview: 'interviews',
       technical: 'technical explanations',
       general: 'speaking sessions',
@@ -500,9 +619,18 @@ function AICoachSection({ session, transcriptAnalysis: externalAnalysis, polishD
     let drillTitle = "";
     let drillDescription = "";
     if (wordsCount < 30 && duration >= 25) {
-      if (scenarioCategory === 'debate') {
+      if (scenarioCategory === 'educator') {
+        drillTitle = "The 45-Second Concept & Example Drill";
+        drillDescription = `Teach "${topic}" in 3 clear beats: (1) Intuitive everyday hook, (2) Core rule at 115-142 WPM, (3) One check-in question for students.`;
+      } else if (scenarioCategory === 'debate') {
         drillTitle = "The 3-Sentence Stance & Proof Drill";
         drillDescription = `Re-record your point on "${topic}" using 3 tight sentences: (1) Clear Stance on the motion, (2) Real-world Example/Data point, (3) Why the counter-side misses the bigger risk.`;
+      } else if (scenarioCategory === 'technical') {
+        drillTitle = "The PREP Trade-Off Walkthrough Drill";
+        drillDescription = `Explain "${topic}" via Point -> System Flow -> Why this stack/trade-off beats alternatives -> Outcome in 4 crisp sentences.`;
+      } else if (scenarioCategory === 'leadership') {
+        drillTitle = "The BLUF Executive Summary Drill";
+        drillDescription = `Deliver "${topic}" starting with your final recommendation in sentence 1, then two supporting facts and the concrete owner.`;
       } else if (scenarioCategory === 'interview') {
         drillTitle = "The 60-Second Structured Story Drill";
         drillDescription = "Re-record using Context → Action → Measurable Outcome in 3 clear sentences without wandering into filler phrases.";
@@ -532,62 +660,82 @@ function AICoachSection({ session, transcriptAnalysis: externalAnalysis, polishD
     };
   }, [topic, eye, posture, wpm, fillers, wordsCount, duration, analysis, scenarioCategory, scenarioBenchmarks]);
 
-  // Strictly data-driven Strengths from real session AI output + verified telemetry
+  // Strictly data-driven Strengths from real session AI output + role-calibrated telemetry (deduplicated)
   const strengthsList = useMemo(() => {
-    const backendStrengths = Array.isArray((session as any)?.strengths)
+    const rawStrengths = Array.isArray((session as any)?.strengths)
       ? (session as any).strengths.filter((s: string) => s && !s.toLowerCase().includes('completed the practice session'))
       : [];
-    const list: string[] = [...backendStrengths];
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const item of rawStrengths) {
+      const norm = String(item).trim().toLowerCase();
+      if (norm && !seen.has(norm)) {
+        seen.add(norm);
+        list.push(String(item).trim());
+      }
+    }
 
     if (list.length === 0) {
-      if (eye >= 65) list.push(`Steady Camera Gaze: Maintained ${eye}% direct lens engagement.`);
-      if (posture >= 70) list.push(`Composed Posture: Upright alignment (${posture}%) supported vocal projection.`);
-      if (wordsCount >= 12 && fillers === 0 && wpm > 0) {
-        list.push(`Disciplined Verbal Delivery: Zero filler words across ${wordsCount} spoken words.`);
+      if (eye >= scenarioBenchmarks.targetEye) {
+        list.push(`Camera Engagement: Held ${eye}% lens gaze (benchmark ${scenarioBenchmarks.targetEye}%+) for ${scenarioBenchmarks.trackLabel}.`);
       }
-      if (wpm >= 125 && wpm <= 165 && wordsCount >= 12) {
-        list.push(`Optimal Cadence: Balanced ${wpm} WPM conversational pace.`);
+      if (posture >= scenarioBenchmarks.targetPosture) {
+        list.push(`Composed Alignment: Upright stance (${posture}%) supported clear projection.`);
+      }
+      if (wordsCount >= 12 && fillers === 0 && wpm > 0) {
+        list.push(`Verbal Discipline: Zero filler words across ${wordsCount} spoken words on "${topic}".`);
+      }
+      if (wpm >= scenarioBenchmarks.wpmMin && wpm <= scenarioBenchmarks.wpmMax && wordsCount >= 12) {
+        list.push(`Role-Matched Cadence: ${wpm} WPM landed cleanly inside ${scenarioBenchmarks.wpmMin}-${scenarioBenchmarks.wpmMax} WPM for ${scenarioBenchmarks.trackLabel}.`);
       }
       if (list.length === 0) {
-        list.push(`Baseline audit completed (${duration}s) — use these measurements to target your next session.`);
+        list.push(`Calibrated ${duration}s practice audit completed for ${scenarioBenchmarks.trackLabel}.`);
       }
     }
     return list.slice(0, 3);
-  }, [session, eye, posture, wpm, fillers, wordsCount, duration]);
+  }, [session, topic, eye, posture, wpm, fillers, wordsCount, duration, scenarioBenchmarks]);
 
-  // Strictly data-driven Improvements — zero leftover hardcoded test strings
+  // Strictly data-driven Refinements calibrated to the practiced role (zero leftover interview defaults)
   const improvementsList = useMemo(() => {
-    const backendImprovements = Array.isArray((session as any)?.improvements)
+    const rawImprovements = Array.isArray((session as any)?.improvements)
       ? (session as any).improvements.filter((s: string) => s && !s.toLowerCase().includes('keep practicing to improve'))
       : [];
-    const list: string[] = [...backendImprovements];
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const item of rawImprovements) {
+      const norm = String(item).trim().toLowerCase();
+      if (norm && !seen.has(norm)) {
+        seen.add(norm);
+        list.push(String(item).trim());
+      }
+    }
 
     if (list.length === 0) {
       if (wordsCount < 8 || wpm <= 0) {
-        list.push(`Speech Capture Check: Only ${wordsCount} word(s) transcribed. Speak clearly near the mic for 15+ seconds.`);
+        list.push(`Audio Capture Check: Only ${wordsCount} word(s) transcribed on "${topic}". Speak 20+ seconds near the mic.`);
       }
-      if (fillers > 0) {
+      if (fillers > scenarioBenchmarks.maxFillersAllowed) {
         const safeHighlights = Array.isArray(analysis?.highlightPhrases) ? analysis.highlightPhrases : [];
         const sample = safeHighlights.slice(0, 3).join(', ');
-        list.push(`Hesitation Control: Detected ${fillers} filler/hesitation sound(s)${sample ? ` (${sample})` : ''}. Pause silently for 1s instead.`);
+        list.push(`Hesitation Control: Detected ${fillers} filler/hesitation moment(s)${sample ? ` (${sample})` : ''}; swap for a 1s pause.`);
       }
-      if (wpm > 0 && wpm < 125 && wordsCount >= 12) {
-        list.push(`Increase Pace: Measured at ${wpm} WPM; target 130–155 WPM for crisp momentum.`);
-      } else if (wpm > 165) {
-        list.push(`Slow Down Slightly: Measured at ${wpm} WPM; insert short pauses between key ideas.`);
+      if (wpm > 0 && wpm < scenarioBenchmarks.wpmMin && wordsCount >= 12) {
+        list.push(`Pace Calibration: Measured ${wpm} WPM vs ${scenarioBenchmarks.wpmMin}-${scenarioBenchmarks.wpmMax} WPM target for ${scenarioBenchmarks.trackLabel}.`);
+      } else if (wpm > scenarioBenchmarks.wpmMax) {
+        list.push(`Slow Down After Claims: Measured ${wpm} WPM vs ${scenarioBenchmarks.wpmMin}-${scenarioBenchmarks.wpmMax} WPM ceiling for ${scenarioBenchmarks.trackLabel}.`);
       }
-      if (eye < 65) {
-        list.push(`Hold Camera Gaze: Measured at ${eye}% (target 75%+). Focus directly on the webcam dot.`);
+      if (eye < scenarioBenchmarks.targetEye) {
+        list.push(`Lens Focus: Measured ${eye}% vs ${scenarioBenchmarks.targetEye}%+ goal for ${scenarioBenchmarks.trackLabel}.`);
       }
-      if (posture < 65) {
-        list.push(`Posture Alignment: Measured at ${posture}%. Sit upright with relaxed, squared shoulders.`);
+      if (posture < scenarioBenchmarks.targetPosture) {
+        list.push(`Posture Alignment: Measured ${posture}% vs ${scenarioBenchmarks.targetPosture}%+ target; keep shoulders squared.`);
       }
       if (list.length === 0) {
-        list.push("Test yourself on a new scenario topic or try a 3-minute session to build stamina.");
+        list.push(getDefaultRoleTips(scenarioCategory)[0]);
       }
     }
     return list.slice(0, 4);
-  }, [session, eye, posture, wpm, fillers, wordsCount, analysis]);
+  }, [session, topic, eye, posture, wpm, fillers, wordsCount, analysis, scenarioBenchmarks, scenarioCategory]);
 
   return (
     <div className="space-y-4">
@@ -755,7 +903,8 @@ function AICoachSection({ session, transcriptAnalysis: externalAnalysis, polishD
 function SessionBenchmarksCard({ session, transcriptAnalysis }: { session: Session; transcriptAnalysis: ReturnType<typeof detectFillersAndHesitations> }) {
   const topic = session.topic || 'General Practice Session';
   const duration = getDuration(session);
-  const category = detectScenarioCategory(topic);
+  const benchUserMeta = getUserProfileMeta(getCurrentUser()?.id);
+  const category = detectScenarioCategory(topic, benchUserMeta?.targetRole, benchUserMeta?.accountTrack);
   const bench = getScenarioBenchmarks(category, duration);
 
   const eye = getEyeContact(session);
@@ -1236,6 +1385,18 @@ const WEAK_WORD_DICTIONARY: Array<{
 ];
 
 const FALLBACK_POWER_WORDS: Record<ScenarioCategory, ScenarioPowerWordItem[]> = {
+  educator: [
+    { phrase: 'Think of this through a concrete analogy…', use: 'Building intuition before formulas or definitions' },
+    { phrase: 'Notice why step two follows directly from…', use: 'Helping students connect concepts logically' },
+    { phrase: 'In an everyday engineering or campus scenario…', use: 'Bridging theory into memorable practice' },
+    { phrase: 'Pause for a moment and ask yourself…', use: 'Creating interactive reflection mid-lecture' },
+  ],
+  leadership: [
+    { phrase: 'The bottom-line priority here is…', use: 'Leading updates with decisive executive focus' },
+    { phrase: 'Balancing timeline constraints against quality…', use: 'Framing trade-offs transparently for stakeholders' },
+    { phrase: 'To retire the core execution risk early…', use: 'Demonstrating proactive ownership' },
+    { phrase: 'Our immediate owner and next checkpoint…', use: 'Closing alignment reviews cleanly' },
+  ],
   debate: [
     { phrase: 'Empirical precedent shows…', use: 'Ground a claim in real history or policy evidence' },
     { phrase: 'The deeper trade-off here is…', use: 'Reframe complex motion beyond black-and-white' },
@@ -1332,7 +1493,11 @@ function ExecutiveSpeechPolisherSection({
 
   const text = (transcript || '').trim();
   const safeTopic = topic || 'General Practice Session';
-  const category = useMemo(() => detectScenarioCategory(safeTopic), [safeTopic]);
+  const polishUserMeta = getUserProfileMeta(getCurrentUser()?.id);
+  const category = useMemo(
+    () => detectScenarioCategory(safeTopic, polishUserMeta?.targetRole, polishUserMeta?.accountTrack),
+    [safeTopic, polishUserMeta?.targetRole, polishUserMeta?.accountTrack]
+  );
   const aiPolished = polishData || null;
   const fallbackPolish = useMemo(() => {
     const analysis = detectFillersAndHesitations(text);
@@ -1358,10 +1523,14 @@ function ExecutiveSpeechPolisherSection({
       if (altWords.length >= 5) break;
     }
 
-    // Topic + Transcript Enhanced Response Fallback
+    // Topic + Role-Calibrated Enhanced Response Fallback
     let enhanced = '';
     if (clean && clean.length >= 10) {
-      if (category === 'debate') {
+      if (category === 'educator') {
+        enhanced = `Teaching "${safeTopic}": ${clean} Framing this concept first with an intuitive analogy and pausing briefly for listener reflection makes complex ideas stick effortlessly.`;
+      } else if (category === 'leadership') {
+        enhanced = `Executive update on "${safeTopic}": ${clean} Stating the bottom-line priority first, aligning cross-team constraints cleanly, and closing with explicit owners builds stakeholder confidence.`;
+      } else if (category === 'debate') {
         enhanced = `Addressing the motion "${safeTopic}": ${clean} Critically, empirical precedent confirms why long-term human readiness and clear safeguards outweigh unchecked speed—making deliberate, inclusive transition the winning imperative.`;
       } else if (category === 'interview') {
         enhanced = `Framing "${safeTopic}": ${clean} Beyond describing the effort, what mattered most was diagnosing the root constraint early and translating those skills into measurable results for the team.`;
@@ -1369,6 +1538,8 @@ function ExecutiveSpeechPolisherSection({
         enhanced = `On "${safeTopic}": ${clean} That urgent gap affects millions of learners daily, and solving it cleanly unlocks compounding value from the very first milestone.`;
       } else if (category === 'technical') {
         enhanced = `Explaining "${safeTopic}": ${clean} By balancing architectural simplicity against predictable bottlenecks, this design delivers consistent performance under real load.`;
+      } else if (category === 'speaking') {
+        enhanced = `On stage for "${safeTopic}": ${clean} Opening with steady lens focus and pausing a quiet beat before your closing takeaway amplifies audience resonance.`;
       } else {
         enhanced = `Speaking on "${safeTopic}": ${clean} Grounding that core insight in one concrete example and closing with an unhurried takeaway ensures the audience remembers both your clarity and conviction.`;
       }
@@ -1617,6 +1788,10 @@ function RecommendedLearningSection({ session }: { session: Session }) {
   const confidence = getConfidence(session);
   const topic = (session.topic || '').toLowerCase();
 
+  const recMeta = getUserProfileMeta(getCurrentUser()?.id);
+  const recCat = detectScenarioCategory(session.topic, recMeta?.targetRole, recMeta?.accountTrack);
+  const recBench = getScenarioBenchmarks(recCat, getDuration(session));
+
   const recommendedList = useMemo(() => {
     const list: {
       title: string;
@@ -1629,11 +1804,11 @@ function RecommendedLearningSection({ session }: { session: Session }) {
       isMasterclass?: boolean;
     }[] = [];
 
-    // Rule 1: High Fillers
-    if (fillers > 1) {
+    // Rule 1: High Fillers vs role ceiling
+    if (fillers > recBench.maxFillersAllowed) {
       list.push({
         title: "Public Speaking Tips: Eliminating Filler Words",
-        reason: `Your session recorded ${fillers} filler sounds ("um", "like"). Master the deliberate 1-second pause to project effortless calm.`,
+        reason: `Your session recorded ${fillers} filler sounds (target <=${recBench.maxFillersAllowed} for ${recBench.trackLabel}). Master the deliberate 1-second pause to project effortless calm.`,
         source: "Toastmasters International",
         duration: "8 min read",
         url: "https://www.toastmasters.org/education/pathways/presentation-mastery",
@@ -1642,11 +1817,11 @@ function RecommendedLearningSection({ session }: { session: Session }) {
       });
     }
 
-    // Rule 2: Low Eye Contact or Slouching
-    if (eye < 70 || posture < 70) {
+    // Rule 2: Low Eye Contact or Slouching vs role target
+    if (eye < recBench.targetEye || posture < recBench.targetPosture) {
       list.push({
         title: "Your Body Language May Shape Who You Are",
-        reason: `Eye gaze (${eye}%) or posture (${posture}%) need reinforcement. Amy Cuddy's acclaimed framework builds physical confidence before speaking.`,
+        reason: `Eye gaze (${eye}% vs ${recBench.targetEye}%+) or posture (${posture}% vs ${recBench.targetPosture}%+) can be strengthened using Amy Cuddy's confidence stance framework.`,
         source: "TED Global • Amy Cuddy",
         duration: "21 min watch",
         url: "https://www.youtube.com/watch?v=Unzc731iCUY",
@@ -1655,11 +1830,11 @@ function RecommendedLearningSection({ session }: { session: Session }) {
       });
     }
 
-    // Rule 3: Fast or Slow Cadence
-    if (wpm < 125 || wpm > 165) {
+    // Rule 3: Fast or Slow Cadence vs role sweet spot
+    if (wpm > 0 && (wpm < recBench.wpmMin || wpm > recBench.wpmMax)) {
       list.push({
         title: "How to Speak So That People Want to Listen",
-        reason: `Your cadence was ${wpm} WPM (target is 130–155 WPM). Julian Treasure shares practical vocal mechanics, breath control, and pacing modulation.`,
+        reason: `Your cadence was ${wpm} WPM (sweet spot for ${recBench.trackLabel}: ${recBench.wpmMin}-${recBench.wpmMax} WPM). Julian Treasure shares practical breath control and pacing modulation.`,
         source: "TED • Julian Treasure",
         duration: "10 min watch",
         url: "https://www.youtube.com/watch?v=eIho2S0ZahI",
@@ -1668,9 +1843,30 @@ function RecommendedLearningSection({ session }: { session: Session }) {
       });
     }
 
-    // Rule 4: Scenario Based Masterclasses (strict scenario classification)
-    const recCat = detectScenarioCategory(session.topic);
-    if (recCat === 'debate') {
+    // Rule 4: Role-Matched Masterclasses
+    if (recCat === 'educator') {
+      list.push({
+        title: "Academic Pedagogy, Lecture Clarity & Classroom Command",
+        reason: "Techniques for opening difficult concepts with intuition, pacing lectures cleanly for note-taking, and keeping student attention high.",
+        source: "VaniDarpan Faculty Lab",
+        duration: "2.5 Hours • Faculty Track",
+        url: "/learning",
+        type: "Masterclass",
+        badge: "Faculty & Seminar Track",
+        isMasterclass: true
+      });
+    } else if (recCat === 'leadership') {
+      list.push({
+        title: "Executive BLUF Framing & Stakeholder Alignment",
+        reason: "Structure strategic reviews, state bottom-line decisions upfront, and align teams calmly under tight time constraints.",
+        source: "VaniDarpan Executive Series",
+        duration: "3 Hours • Leadership Track",
+        url: "/learning",
+        type: "Masterclass",
+        badge: "Leadership & Product Track",
+        isMasterclass: true
+      });
+    } else if (recCat === 'debate') {
       list.push({
         title: "Competitive Debate, MUN & Panel Rebuttal Mastery",
         reason: "Learn how to frame stances decisively, anchor claims with empirical examples, and rebut opponents calmly.",
@@ -1884,9 +2080,10 @@ function SpeechCertificateModal({
   const totalRemSecs = summary.totalDurationSec % 60;
   const formattedTotalTime = totalMins > 0 ? `${totalMins}m ${totalRemSecs}s` : `${totalRemSecs}s`;
 
+  const certMeta = getUserProfileMeta(currentUser?.id);
   const affiliation = [
-    (currentUser as any)?.college || (currentUser as any)?.institution || null,
-    (currentUser as any)?.accountTrack || (currentUser as any)?.account_track || null,
+    certMeta?.college || (currentUser as any)?.college || (currentUser as any)?.institution || null,
+    certMeta?.targetRole || certMeta?.accountTrack || null,
   ]
     .filter(Boolean)
     .join(' • ');
@@ -2308,7 +2505,21 @@ function SessionFeedbackCard({ sessionId, onFeedbackSubmitted }: { sessionId: st
 
 function PersonalizedProgressCard({ session, allUserSessions }: { session: any; allUserSessions: any[] }) {
   const user = getCurrentUser();
+  const userMeta = getUserProfileMeta(user?.id);
   const candidateName = session?.progressInsights?.candidateName || user?.name || 'Candidate';
+  const duration = getDuration(session);
+  const eyeNow = getEyeContact(session);
+  const wpmNow = getWpm(session);
+  const fillersNow = getFillers(session);
+
+  const roleCategory = useMemo(
+    () => detectScenarioCategory(session?.topic, userMeta?.targetRole, userMeta?.accountTrack),
+    [session?.topic, userMeta?.targetRole, userMeta?.accountTrack]
+  );
+  const roleBench = useMemo(
+    () => getScenarioBenchmarks(roleCategory, duration),
+    [roleCategory, duration]
+  );
 
   const historyStats = useMemo(() => {
     const currentUserId = sessionStorage.getItem('userId') || localStorage.getItem('userId');
@@ -2338,7 +2549,6 @@ function PersonalizedProgressCard({ session, allUserSessions }: { session: any; 
     const others = allList.filter((s) => s.id !== session?.id);
     const prev = others[0];
     const confNow = getConfidence(session);
-    const eyeNow = getEyeContact(session);
     const confDelta = session?.progressInsights?.confidenceDelta ?? (prev ? confNow - getConfidence(prev) : null);
     const eyeDelta = session?.progressInsights?.eyeContactDelta ?? (prev ? eyeNow - getEyeContact(prev) : null);
     const avgConf = allList.length > 0
@@ -2351,19 +2561,18 @@ function PersonalizedProgressCard({ session, allUserSessions }: { session: any; 
       eyeDelta,
       avgConf,
     };
-  }, [allUserSessions, session]);
+  }, [allUserSessions, session, eyeNow]);
 
-  const strengths: string[] = Array.isArray(session?.strengths) && session.strengths.length > 0
-    ? session.strengths
-    : ["Maintained steady composure throughout the session."];
-  const improvements: string[] = Array.isArray(session?.improvements) && session.improvements.length > 0
-    ? session.improvements
-    : ["Continue practicing to refine pacing and camera gaze."];
+  const roleTips: string[] = Array.isArray(session?.progressInsights?.roleSpecificTips) && session.progressInsights.roleSpecificTips.length > 0
+    ? session.progressInsights.roleSpecificTips
+    : getDefaultRoleTips(roleCategory);
+
+  const trackLabel = session?.progressInsights?.trackLabel || userMeta?.targetRole || roleBench.trackLabel;
 
   const aiSummary = session?.aiSummary || session?.progressInsights?.aiSummary || (
     historyStats.confDelta !== null
-      ? `${candidateName}, across ${historyStats.totalSessions} sessions your average confidence is ${historyStats.avgConf}% (${historyStats.confDelta >= 0 ? '+' : ''}${historyStats.confDelta}% vs last attempt).`
-      : `${candidateName}, great start! Complete 2 more sessions to unlock full trend comparison and your milestone certificate.`
+      ? `${candidateName}, across ${historyStats.totalSessions} sessions (${trackLabel}), your average score is ${historyStats.avgConf}% (${historyStats.confDelta >= 0 ? '+' : ''}${historyStats.confDelta}% vs last run).`
+      : `${candidateName}, calibrated for ${trackLabel}. Complete 2 more sessions to unlock multi-session trend comparisons and your cumulative certificate.`
   );
 
   return (
@@ -2374,10 +2583,10 @@ function PersonalizedProgressCard({ session, allUserSessions }: { session: any; 
             <TrendingUp className="h-4 w-4 text-primary" />
             <div>
               <CardTitle className="text-sm font-bold text-foreground">
-                Personalized AI Progress Card — {candidateName}
+                Role Trajectory & Coaching Synthesis — {candidateName}
               </CardTitle>
               <span className="text-[11px] text-muted-foreground block">
-                Calibrated from your profile & {historyStats.totalSessions} practice session{historyStats.totalSessions > 1 ? 's' : ''}
+                Calibrated for <span className="text-foreground font-semibold">{trackLabel}</span> • {historyStats.totalSessions} session{historyStats.totalSessions > 1 ? 's' : ''}
               </span>
             </div>
           </div>
@@ -2408,33 +2617,45 @@ function PersonalizedProgressCard({ session, allUserSessions }: { session: any; 
           {aiSummary}
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div className="p-3.5 rounded-lg bg-emerald-500/[0.04] border border-emerald-500/20 space-y-2">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-600 dark:text-emerald-400">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              <span>Personalized Strengths</span>
+          <div className="p-3.5 rounded-lg bg-indigo-500/[0.04] border border-indigo-500/20 space-y-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-600 dark:text-indigo-400">
+              <Lightbulb className="h-3.5 w-3.5" />
+              <span>Role-Specific Techniques ({trackLabel})</span>
             </div>
             <ul className="space-y-1.5 text-xs text-foreground/90">
-              {strengths.slice(0, 3).map((s, idx) => (
+              {roleTips.slice(0, 2).map((tip, idx) => (
                 <li key={idx} className="flex items-start gap-1.5 leading-relaxed">
-                  <span className="text-emerald-500 font-bold">•</span>
-                  <span>{s}</span>
+                  <span className="text-indigo-500 font-bold">•</span>
+                  <span>{tip}</span>
                 </li>
               ))}
             </ul>
           </div>
-          <div className="p-3.5 rounded-lg bg-amber-500/[0.04] border border-amber-500/20 space-y-2">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-amber-600 dark:text-amber-400">
-              <AlertCircle className="h-3.5 w-3.5" />
-              <span>Priority Focus Areas</span>
+          <div className="p-3.5 rounded-lg bg-muted/30 border border-border/50 space-y-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-foreground">
+              <BarChart3 className="h-3.5 w-3.5 text-primary" />
+              <span>Historical Calibration Check</span>
             </div>
-            <ul className="space-y-1.5 text-xs text-foreground/90">
-              {improvements.slice(0, 3).map((imp, idx) => (
-                <li key={idx} className="flex items-start gap-1.5 leading-relaxed">
-                  <span className="text-amber-500 font-bold">•</span>
-                  <span>{imp}</span>
-                </li>
-              ))}
-            </ul>
+            <div className="grid grid-cols-3 gap-2 pt-0.5 text-center">
+              <div className="p-2 rounded bg-background/60 border border-border/40">
+                <span className="text-[10px] text-muted-foreground block">Gaze Delta</span>
+                <span className="text-xs font-bold text-foreground">
+                  {historyStats.eyeDelta !== null ? `${historyStats.eyeDelta >= 0 ? '+' : ''}${historyStats.eyeDelta}%` : `${eyeNow}%`}
+                </span>
+              </div>
+              <div className="p-2 rounded bg-background/60 border border-border/40">
+                <span className="text-[10px] text-muted-foreground block">Pace Sweet Spot</span>
+                <span className="text-xs font-bold text-foreground">
+                  {wpmNow > 0 ? `${wpmNow} WPM` : `${roleBench.wpmMin}-${roleBench.wpmMax}`}
+                </span>
+              </div>
+              <div className="p-2 rounded bg-background/60 border border-border/40">
+                <span className="text-[10px] text-muted-foreground block">Filler Limit</span>
+                <span className="text-xs font-bold text-foreground">
+                  {fillersNow} / &le;{roleBench.maxFillersAllowed}
+                </span>
+              </div>
+            </div>
           </div>
         </div>
       </CardContent>
@@ -2637,6 +2858,7 @@ function ReportView() {
   const polishTopicVal = activeSession?.topic || 'General Practice Session';
   const polishLangVal = (activeSession as any)?.language || 'en-IN';
   const polishCurrentUser = getCurrentUser();
+  const polishUserMeta = getUserProfileMeta(polishCurrentUser?.id);
 
   useEffect(() => {
     if (!polishTx || polishTx.length < 10) {
@@ -2653,6 +2875,8 @@ function ReportView() {
         topic: polishTopicVal,
         userName: polishCurrentUser?.name || undefined,
         language: polishLangVal,
+        targetRole: polishUserMeta?.targetRole || undefined,
+        accountTrack: polishUserMeta?.accountTrack || undefined,
       }),
     })
       .then((res) => (res.ok ? res.json() : null))
@@ -2822,9 +3046,11 @@ function ReportView() {
     const bestFillers = Math.min(...sorted.map((s) => getFillers(s)));
 
     const trackLabelMap: Record<ScenarioCategory, string> = {
+      educator: 'Faculty & Academic',
       debate: 'Debate & GD',
       speaking: 'Public Speaking',
       pitch: 'Venture Pitch',
+      leadership: 'Leadership & Strategy',
       interview: 'Interviews & HR',
       technical: 'Technical Viva',
       general: 'General Fluency',

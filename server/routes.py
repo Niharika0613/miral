@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Optional, List, Dict, Any
 import json
 import os
+import tempfile
 import secrets
 import csv
 import io
@@ -603,14 +604,15 @@ async def complete_session(
         # Process audio if provided (Groq Whisper / Gemini Audio verbatim transcription preserving um/uh)
         audio_transcript = ''
         if audio:
-            upload_dir = "server-fastapi/uploads"
+            upload_dir = os.path.join(tempfile.gettempdir(), "vanidarpan_uploads")
             os.makedirs(upload_dir, exist_ok=True)
-            uploaded_file_path = os.path.join(upload_dir, f"{session_id}_{audio.filename or 'audio.webm'}")
+            safe_name = os.path.basename(audio.filename or 'recording.webm')
+            uploaded_file_path = os.path.join(upload_dir, f"{session_id}_{safe_name}")
             async with aiofiles.open(uploaded_file_path, 'wb') as f:
                 content = await audio.read()
                 await f.write(content)
             try:
-                if os.path.exists(uploaded_file_path) and os.path.getsize(uploaded_file_path) > 1200:
+                if os.path.exists(uploaded_file_path) and os.path.getsize(uploaded_file_path) > 400:
                     audio_transcript = await transcribe_audio(uploaded_file_path, language=language or "en-IN")
             except Exception as e:
                 transcription_error = str(e)
@@ -626,8 +628,8 @@ async def complete_session(
         live_words = len((session_transcript or "").split())
         audio_words = len((audio_transcript or "").split())
 
-        # Prefer verbatim audio transcript (Whisper/Gemini keeps um/uh that Chrome strips) when complete
-        if audio_transcript and (live_words == 0 or audio_words >= live_words * 0.85):
+        # Prefer verbatim audio transcript when substantive (handles Chrome STT drops & word-echo glitches)
+        if audio_transcript and (live_words == 0 or audio_words >= max(4, int(live_words * 0.65))):
             transcript = audio_transcript
         elif session_transcript:
             transcript = session_transcript
@@ -824,6 +826,14 @@ async def live_feedback(metrics: LiveFeedbackRequest):
         
         context = ". ".join(context_parts) if context_parts else "User is well-positioned"
 
+        live_profile = None
+        if metrics.targetRole or metrics.accountTrack or metrics.userId:
+            live_profile = {
+                "target_role": metrics.targetRole,
+                "account_track": metrics.accountTrack,
+                "total_sessions": 0,
+            }
+
         feedback = await generate_feedback(
             eye_contact_pct=metrics.eyeContactPercentage,
             posture_score=metrics.postureScore,
@@ -833,6 +843,7 @@ async def live_feedback(metrics: LiveFeedbackRequest):
             transcript=metrics.transcript or "",
             role=topic,
             context=context,
+            user_profile=live_profile,
             language=metrics.language or "en-IN"
         )
 
@@ -850,6 +861,36 @@ async def live_feedback(metrics: LiveFeedbackRequest):
         raise HTTPException(status_code=500, detail="Unable to generate live feedback. Please try again.")
 
 
+@router.post("/api/audio/transcribe-chunk", response_model=dict)
+async def transcribe_audio_chunk(
+    audio: UploadFile = File(...),
+    language: str = Form("en-IN"),
+):
+    """Live server fallback transcription when browser speech-to-text stalls or is unsupported."""
+    tmp_path = None
+    try:
+        upload_dir = os.path.join(tempfile.gettempdir(), "vanidarpan_uploads")
+        os.makedirs(upload_dir, exist_ok=True)
+        safe_name = os.path.basename(audio.filename or "chunk.webm")
+        tmp_path = os.path.join(upload_dir, f"chunk_{uuid.uuid4().hex[:8]}_{safe_name}")
+        content = await audio.read()
+        if len(content) <= 400:
+            return {"text": ""}
+        async with aiofiles.open(tmp_path, "wb") as f:
+            await f.write(content)
+        txt = await transcribe_audio(tmp_path, language=language or "en-IN")
+        return {"text": (txt or "").strip()}
+    except Exception as e:
+        print(f"Chunk transcription error: {e}")
+        return {"text": ""}
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
 @router.post("/api/sessions/polish", response_model=dict)
 async def polish_session_speech(req: SpeechPolishRequest):
     """Rewrite actual spoken transcript into a polished version without fabricating facts."""
@@ -859,6 +900,8 @@ async def polish_session_speech(req: SpeechPolishRequest):
             topic=req.topic or "General Practice Session",
             user_name=req.userName,
             language=req.language or "en-IN",
+            target_role=req.targetRole,
+            account_track=req.accountTrack,
         )
     except Exception as e:
         print(f"Error polishing speech: {e}")

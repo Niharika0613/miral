@@ -34,7 +34,7 @@ import { detectFaces, calculateEyeContact, analyzeFace, loadFaceDetector } from 
 import { analyzePosture, loadPostureDetector, getPostureColor } from '@/lib/posture-detection';
 import { useToast } from '@/hooks/use-toast';
 import { queryClient } from '@/lib/queryClient';
-import { isLoggedIn, getUserPlan, getDailyAnalysisUsage } from '@/utils/auth';
+import { isLoggedIn, getUserPlan, getDailyAnalysisUsage, getCurrentUser, getUserProfileMeta } from '@/utils/auth';
 
 
 export default function Practice() {
@@ -43,7 +43,19 @@ export default function Practice() {
   const userPlan = getUserPlan();
   const dailyUsage = getDailyAnalysisUsage();
   const { videoRef, isReady, error: webcamError } = useWebcam();
-  const { isRecording, micLevel, startRecording, stopRecording } = useAudioRecorder();
+  const {
+    isRecording,
+    micLevel,
+    peakMicLevel,
+    micError,
+    audioDevices,
+    selectedMicId,
+    setSelectedMicId,
+    startRecording,
+    stopRecording,
+    stopRecordingWithMeta,
+  } = useAudioRecorder();
+  const [sttStatusNote, setSttStatusNote] = useState<string | null>(null);
   
   const [topic, setTopic] = useState(() => {
     const params = new URLSearchParams(window.location.search);
@@ -210,15 +222,36 @@ export default function Practice() {
     setFillerWordsCount(countFillersAccurate(combined) + acousticHesitationsRef.current);
   }, [countFillersAccurate]);
 
-  // Speech Recognition Stream: immediate incremental final flush + stall watchdog for long speeches
+  // Safe transcript combiner preventing tail-head overlap duplicates when SpeechRecognition restarts
+  const mergeTranscriptSegment = useCallback((existing: string, incoming: string): string => {
+    const base = (existing || '').trim();
+    const next = (incoming || '').trim();
+    if (!base) return next;
+    if (!next) return base;
+    const baseWords = base.split(/\s+/);
+    const nextWords = next.split(/\s+/);
+    const maxOverlap = Math.min(8, baseWords.length, nextWords.length);
+    for (let k = maxOverlap; k >= 1; k--) {
+      const tail = baseWords.slice(-k).join(' ').toLowerCase();
+      const head = nextWords.slice(0, k).join(' ').toLowerCase();
+      if (tail === head) {
+        const remainder = nextWords.slice(k).join(' ').trim();
+        return remainder ? `${base} ${remainder}` : base;
+      }
+    }
+    return `${base} ${next}`;
+  }, []);
+
+  // Speech Recognition Stream: non-destructive cycling + clean 320ms restart + audio-level aware watchdog
   const startAudioStream = useCallback(() => {
     const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRecognition) {
       setIsAudioStreaming(false);
+      setSttStatusNote('Live text unavailable in this browser — your voice is still recording cleanly for AI report.');
       return;
     }
 
-    const initRecognitionSession = () => {
+    const initRecognitionSession = (delayMs = 0) => {
       if (!isRecordingRef.current) {
         setIsAudioStreaming(false);
         return;
@@ -226,113 +259,138 @@ export default function Practice() {
 
       const myGen = ++recGenRef.current;
 
-      try {
-        if (recognitionRef.current) {
-          // Flush any trailing interim words before cycling
-          if (activeSessionTextRef.current) {
-            persistedTranscriptRef.current = [persistedTranscriptRef.current, activeSessionTextRef.current].filter(Boolean).join(' ').trim();
-            activeSessionTextRef.current = '';
-          }
-          try {
-            recognitionRef.current.onend = null;
-            recognitionRef.current.stop();
-          } catch {}
-          recognitionRef.current = null;
+      if (recognitionRef.current) {
+        if (activeSessionTextRef.current) {
+          persistedTranscriptRef.current = mergeTranscriptSegment(
+            persistedTranscriptRef.current,
+            activeSessionTextRef.current
+          );
+          activeSessionTextRef.current = '';
+          setLiveTranscript(persistedTranscriptRef.current);
         }
+        try {
+          recognitionRef.current.onend = null;
+          recognitionRef.current.stop();
+        } catch {
+          try { recognitionRef.current.abort(); } catch {}
+        }
+        recognitionRef.current = null;
+      }
 
-        const recognition = new SpeechRecognition();
-        recognition.continuous = true;
-        recognition.interimResults = true;
-        recognition.maxAlternatives = 1;
-        recognition.lang = speechLangRef.current || 'en-IN';
+      const launch = () => {
+        if (!isRecordingRef.current || myGen !== recGenRef.current) return;
+        try {
+          const recognition = new SpeechRecognition();
+          recognition.continuous = true;
+          recognition.interimResults = true;
+          recognition.maxAlternatives = 1;
+          recognition.lang = speechLangRef.current || 'en-IN';
 
-        let flushedResultIdx = 0;
+          let flushedResultIdx = 0;
 
-        recognition.onstart = () => {
-          if (myGen !== recGenRef.current || !isRecordingRef.current) return;
-          lastSpeechResultAtRef.current = Date.now();
-          setIsAudioStreaming(true);
-        };
+          recognition.onstart = () => {
+            if (myGen !== recGenRef.current || !isRecordingRef.current) return;
+            lastSpeechResultAtRef.current = Date.now();
+            setIsAudioStreaming(true);
+            setSttStatusNote(null);
+          };
 
-        recognition.onresult = (event: any) => {
-          if (myGen !== recGenRef.current) return;
-          lastSpeechResultAtRef.current = Date.now();
-          micStallStartedAtRef.current = 0;
+          recognition.onresult = (event: any) => {
+            if (myGen !== recGenRef.current) return;
+            lastSpeechResultAtRef.current = Date.now();
+            micStallStartedAtRef.current = 0;
 
-          let newlyFinalized = '';
-          let currentInterim = '';
+            let newlyFinalized = '';
+            let currentInterim = '';
 
-          for (let i = flushedResultIdx; i < event.results.length; i++) {
-            const res = event.results[i];
-            const txt = (res[0]?.transcript || '').trim();
-            if (res.isFinal) {
-              if (txt) {
-                newlyFinalized += (newlyFinalized ? ' ' : '') + txt;
+            for (let i = flushedResultIdx; i < event.results.length; i++) {
+              const res = event.results[i];
+              const txt = (res[0]?.transcript || '').trim();
+              if (res.isFinal) {
+                if (txt) {
+                  newlyFinalized = mergeTranscriptSegment(newlyFinalized, txt);
+                }
+                flushedResultIdx = i + 1;
+              } else if (txt) {
+                currentInterim = mergeTranscriptSegment(currentInterim, txt);
               }
-              flushedResultIdx = i + 1;
-            } else if (txt) {
-              currentInterim += (currentInterim ? ' ' : '') + txt;
             }
-          }
 
-          if (newlyFinalized) {
-            persistedTranscriptRef.current = [persistedTranscriptRef.current, newlyFinalized].filter(Boolean).join(' ').trim();
-          }
-          activeSessionTextRef.current = currentInterim;
+            if (newlyFinalized) {
+              persistedTranscriptRef.current = mergeTranscriptSegment(
+                persistedTranscriptRef.current,
+                newlyFinalized
+              );
+            }
+            activeSessionTextRef.current = currentInterim;
 
-          const combined = [persistedTranscriptRef.current, currentInterim].filter(Boolean).join(' ').trim();
-          if (combined) {
-            updateLiveMetricsFromText(combined);
-          }
-        };
+            const combined = currentInterim
+              ? mergeTranscriptSegment(persistedTranscriptRef.current, currentInterim)
+              : persistedTranscriptRef.current;
+            if (combined) {
+              updateLiveMetricsFromText(combined);
+            }
+          };
 
-        recognition.onerror = (e: any) => {
-          if (myGen !== recGenRef.current) return;
-          const errType = e?.error;
-          if (errType === 'not-allowed' || errType === 'service-not-allowed') {
-            setIsAudioStreaming(false);
-          } else {
-            console.warn("Speech recognition notice:", errType);
-          }
-        };
+          recognition.onerror = (e: any) => {
+            if (myGen !== recGenRef.current) return;
+            const errType = e?.error;
+            if (errType === 'not-allowed' || errType === 'service-not-allowed') {
+              setIsAudioStreaming(false);
+              setSttStatusNote('Speech recognition blocked — microphone audio still saved for server AI.');
+            } else if (errType === 'audio-capture') {
+              setSttStatusNote('Mic busy or silent — check selected microphone input.');
+            } else if (errType === 'network') {
+              setSttStatusNote('Browser live text network blip — full audio recording stays safe.');
+            }
+          };
 
-        recognition.onend = () => {
-          if (myGen !== recGenRef.current) return;
-          // Flush any remaining interim text when Chrome cycles a continuous turn
-          if (activeSessionTextRef.current) {
-            persistedTranscriptRef.current = [persistedTranscriptRef.current, activeSessionTextRef.current].filter(Boolean).join(' ').trim();
-            activeSessionTextRef.current = '';
-            setLiveTranscript(persistedTranscriptRef.current);
-          }
+          recognition.onend = () => {
+            if (myGen !== recGenRef.current) return;
+            if (activeSessionTextRef.current) {
+              persistedTranscriptRef.current = mergeTranscriptSegment(
+                persistedTranscriptRef.current,
+                activeSessionTextRef.current
+              );
+              activeSessionTextRef.current = '';
+              setLiveTranscript(persistedTranscriptRef.current);
+            }
 
-          if (isRecordingRef.current) {
+            if (isRecordingRef.current) {
+              setTimeout(() => {
+                if (isRecordingRef.current && myGen === recGenRef.current) {
+                  initRecognitionSession(0);
+                }
+              }, 260);
+            } else {
+              setIsAudioStreaming(false);
+            }
+          };
+
+          recognitionRef.current = recognition;
+          recognition.start();
+        } catch (err) {
+          console.warn('Speech recognition initialization caught:', err);
+          if (isRecordingRef.current && myGen === recGenRef.current) {
             setTimeout(() => {
-              if (isRecordingRef.current && myGen === recGenRef.current) {
-                initRecognitionSession();
-              }
-            }, 60);
-          } else {
-            setIsAudioStreaming(false);
+              if (isRecordingRef.current && myGen === recGenRef.current) initRecognitionSession(0);
+            }, 400);
           }
-        };
-
-        recognitionRef.current = recognition;
-        recognition.start();
-      } catch (err) {
-        console.warn("Speech recognition initialization caught:", err);
-        if (isRecordingRef.current && myGen === recGenRef.current) {
-          setTimeout(() => {
-            if (isRecordingRef.current && myGen === recGenRef.current) initRecognitionSession();
-          }, 250);
         }
+      };
+
+      if (delayMs > 0) {
+        setTimeout(launch, delayMs);
+      } else {
+        launch();
       }
     };
 
     lastSpeechResultAtRef.current = Date.now();
-    initRecognitionSession();
-  }, [updateLiveMetricsFromText]);
+    initRecognitionSession(recognitionRef.current ? 320 : 0);
+  }, [mergeTranscriptSegment, updateLiveMetricsFromText]);
 
-  // Watchdog: if user is continuously speaking loudly (micLevel > 10) for 4.5s without STT output, cycle recognition
+  // Gentle watchdog: ONLY cycles SpeechRecognition if continuous voice (>12% level) produced zero results for ~10s
   useEffect(() => {
     if (!isRecording) {
       micStallStartedAtRef.current = 0;
@@ -341,10 +399,10 @@ export default function Practice() {
     const wd = setInterval(() => {
       if (!isRecordingRef.current) return;
       const now = Date.now();
-      if (micLevelRef.current > 10 && now - lastSpeechResultAtRef.current > 4500) {
+      if (micLevelRef.current > 12 && now - lastSpeechResultAtRef.current > 9500) {
         if (!micStallStartedAtRef.current) {
           micStallStartedAtRef.current = now;
-        } else if (now - micStallStartedAtRef.current > 1200) {
+        } else if (now - micStallStartedAtRef.current > 1500) {
           micStallStartedAtRef.current = 0;
           lastSpeechResultAtRef.current = now;
           startAudioStream();
@@ -352,7 +410,7 @@ export default function Practice() {
       } else {
         micStallStartedAtRef.current = 0;
       }
-    }, 1500);
+    }, 2000);
     return () => clearInterval(wd);
   }, [isRecording, startAudioStream]);
 
@@ -360,7 +418,10 @@ export default function Practice() {
     isRecordingRef.current = false;
     recGenRef.current += 1;
     if (activeSessionTextRef.current) {
-      persistedTranscriptRef.current = [persistedTranscriptRef.current, activeSessionTextRef.current].filter(Boolean).join(' ').trim();
+      persistedTranscriptRef.current = mergeTranscriptSegment(
+        persistedTranscriptRef.current,
+        activeSessionTextRef.current
+      );
       activeSessionTextRef.current = '';
       setLiveTranscript(persistedTranscriptRef.current);
     }
@@ -374,7 +435,7 @@ export default function Practice() {
       recognitionRef.current = null;
       setIsAudioStreaming(false);
     }
-  }, []);
+  }, [mergeTranscriptSegment]);
 
   // Micro-Warmup Interval
   useEffect(() => {
@@ -526,9 +587,14 @@ export default function Practice() {
     headTilt: 'straight',
     isInFrame: true,
     language: 'en-IN',
+    userId: undefined as string | undefined,
+    targetRole: undefined as string | undefined,
+    accountTrack: undefined as string | undefined,
   });
 
   useEffect(() => {
+    const cu = getCurrentUser();
+    const meta = getUserProfileMeta(cu?.id);
     liveSnapshotRef.current = {
       eyeContactPercentage: liveEyeScore,
       postureScore,
@@ -541,6 +607,9 @@ export default function Practice() {
       headTilt,
       isInFrame,
       language: speechLang,
+      userId: cu?.id || undefined,
+      targetRole: meta?.targetRole || undefined,
+      accountTrack: meta?.accountTrack || undefined,
     };
   }, [liveEyeScore, postureScore, estimatedWPM, fillerWordsCount, duration, topic, liveTranscript, facePosition, headTilt, isInFrame, speechLang]);
 
@@ -607,6 +676,7 @@ export default function Practice() {
       setEyeContactData([]);
       setPostureData([]);
       setLiveTranscript('');
+      setSttStatusNote(null);
       setFillerWordsCount(0);
       setEstimatedWPM(0);
       setLiveCoachFeedback(null);
@@ -675,6 +745,7 @@ export default function Practice() {
       setEyeContactData([]);
       setPostureData([]);
       setLiveTranscript('');
+      setSttStatusNote(null);
       setFillerWordsCount(0);
       setEstimatedWPM(0);
       setLiveCoachFeedback(null);
@@ -693,12 +764,28 @@ export default function Practice() {
     const targetSessionId = sessionIdRef.current || sessionId || `miral-${Date.now()}`;
     setIsSaving(true);
     try {
-      if (recognitionRef.current) {
-        try { recognitionRef.current.stop(); } catch {}
-        await new Promise((r) => setTimeout(r, 240));
-      }
       isRecordingRef.current = false;
-      const audioBlob = await stopRecording();
+      if (recognitionRef.current) {
+        await new Promise<void>((resolve) => {
+          const rec = recognitionRef.current;
+          const timer = setTimeout(resolve, 550);
+          try {
+            const prevOnEnd = rec.onend;
+            rec.onend = () => {
+              clearTimeout(timer);
+              if (typeof prevOnEnd === 'function') {
+                try { prevOnEnd(); } catch {}
+              }
+              resolve();
+            };
+            rec.stop();
+          } catch {
+            clearTimeout(timer);
+            resolve();
+          }
+        });
+      }
+      const { blob: audioBlob, extension } = await stopRecordingWithMeta();
       stopAudioStream();
 
       const actualDuration = Math.max(duration, sessionStartTimeRef.current > 0 ? Math.round((Date.now() - sessionStartTimeRef.current) / 1000) : (sessionStartTime > 0 ? Math.round((Date.now() - sessionStartTime) / 1000) : 1));
@@ -713,7 +800,7 @@ export default function Practice() {
         : (isInFrame ? Math.round(postureScore) : 0);
       const finalPosture = Math.max(0, Math.min(100, rawPosture));
 
-      let resolvedTranscript = (persistedTranscriptRef.current + ' ' + activeSessionTextRef.current).trim() || liveTranscript.trim();
+      let resolvedTranscript = mergeTranscriptSegment(persistedTranscriptRef.current, activeSessionTextRef.current).trim() || liveTranscript.trim();
       
       // Fallback: only use custom script if user explicitly set it; NEVER inject fake text
       if (!resolvedTranscript && customScript) {
@@ -768,56 +855,158 @@ export default function Practice() {
       }
 
       const userId = sessionStorage.getItem('userId') || localStorage.getItem('userId');
+      const currentMeta = getUserProfileMeta(userId);
+      const currentUserObj = getCurrentUser();
 
-      const scenarioLower = activeTopic.toLowerCase();
+      const detectLocalRoleSpec = (topicStr: string, targetStr?: string, trackStr?: string) => {
+        const candidates = [topicStr, `${targetStr || ''} ${trackStr || ''}`];
+        for (const text of candidates) {
+          const low = (text || '').toLowerCase();
+          if (!low.trim()) continue;
+          if (/\b(professor|faculty|lecturer|teacher|teaching|classroom|pedagogy|academic|convocation|hod|dean|seminar|welcome address)\b/.test(low)) {
+            return {
+              category: 'educator',
+              trackLabel: 'Faculty Lecture & Academic Seminar',
+              wpmMin: 115, wpmMax: 142, targetEye: 75, targetPosture: 78,
+              strength: 'Measured instructional framing oriented toward student clarity and concept comprehension.',
+              improvement: 'Introduce a quick intuition analogy or check-in question before moving into formal definitions.',
+              tips: [
+                'Open each core concept with a 1-sentence everyday analogy before technical notation.',
+                'Pause 1-2 seconds after key formulas or definitions so students retain core steps.',
+              ],
+            };
+          }
+          if (/\b(debate|motion|mun|gd|group discussion|roundtable|rebuttal|extempore|panel discussion)\b/.test(low)) {
+            return {
+              category: 'debate',
+              trackLabel: 'Debate, MUN & Group Discussion',
+              wpmMin: 135, wpmMax: 162, targetEye: 75, targetPosture: 80,
+              strength: 'Assertive vocal energy suited for structured debate and panel rebuttals.',
+              improvement: 'Declare a sharp opening stance, support it with evidence, and preempt the strongest counter-view.',
+              tips: [
+                'Declare your contention frame upfront and anchor claims with one concrete policy or market example.',
+                'Swap tentative hedging ("I think") for crisp bridges ("Empirical reality shows…").',
+              ],
+            };
+          }
+          if (/\b(viva|capstone|system design|coding|software engineering|architecture|backend|frontend|technical interview|technical round|sde|algorithm|devops|database)\b/.test(low)) {
+            return {
+              category: 'technical',
+              trackLabel: 'Technical Viva & Engineering Interview',
+              wpmMin: 122, wpmMax: 150, targetEye: 70, targetPosture: 75,
+              strength: 'Focused walkthrough of technical flow and engineering concepts.',
+              improvement: 'State explicit engineering trade-offs (latency, consistency, privacy, or scale) for core choices.',
+              tips: [
+                'Walk through answers with PREP: Point, Engineering Reason, Concrete Trade-off, and Outcome.',
+                'Explain WHY each component was chosen over alternatives instead of naming tools sequentially.',
+              ],
+            };
+          }
+          if (/\b(pitch|startup|investor|founder|hackathon|venture|demo day|fundraising|sales|client|negotiation)\b/.test(low)) {
+            return {
+              category: 'pitch',
+              trackLabel: 'Startup Pitch & Persuasion',
+              wpmMin: 138, wpmMax: 165, targetEye: 80, targetPosture: 80,
+              strength: 'Forward-leaning energy suited for pitch and persuasion settings.',
+              improvement: 'Lead the first 15 seconds with the acute user pain-point and close with concrete validation.',
+              tips: [
+                'Anchor who faces the urgent friction before explaining product features.',
+                'Hold direct lens gaze across your final milestone ask — avoid trailing off.',
+              ],
+            };
+          }
+          if (/\b(leadership|management|manager|product manager|pm case|executive brief|townhall|stakeholder|strategy|director|team lead)\b/.test(low)) {
+            return {
+              category: 'leadership',
+              trackLabel: 'Leadership, Management & Product Strategy',
+              wpmMin: 125, wpmMax: 150, targetEye: 78, targetPosture: 80,
+              strength: 'Composed decision-oriented presence aligned with stakeholder alignment.',
+              improvement: 'State the bottom-line priority upfront, then align constraints and clear action owners.',
+              tips: [
+                'Open executive briefings with BLUF (Bottom Line Up Front) before detailing supporting rationale.',
+                'Assign explicit constraints, timeline milestones, and owners clearly.',
+              ],
+            };
+          }
+          if (/\b(hr|placement|interview|behavioral|behavioural|self[- ]?introduction|self[- ]?intro|recruiter)\b/.test(low)) {
+            return {
+              category: 'interview',
+              trackLabel: 'HR & Placement Interview',
+              wpmMin: 130, wpmMax: 155, targetEye: 75, targetPosture: 75,
+              strength: 'Composed conversational delivery suited for placement evaluation.',
+              improvement: 'Frame experience using STAR (Situation -> Action -> Measurable Outcome) focusing on YOUR role.',
+              tips: [
+                'Spend 55%+ of STAR answers on the specific actions you personally drove and the measurable result.',
+                'Lead with active ownership verbs ("Built", "Resolved", "Led") over passive phrasing.',
+              ],
+            };
+          }
+          if (/\b(public speaking|keynote|speech|welcoming|farewell|assembly|storytelling|elocution|anchoring|emcee|toast)\b/.test(low)) {
+            return {
+              category: 'speaking',
+              trackLabel: 'Public Speaking & Stage Address',
+              wpmMin: 120, wpmMax: 145, targetEye: 75, targetPosture: 80,
+              strength: 'Engaging stage orientation focused on listener connection.',
+              improvement: 'Pause one full second before core takeaways and hold lens gaze through your closing sentence.',
+              tips: [
+                'Open with a vivid contrast or question for the room instead of generic greetings.',
+                'Group ideas into three clean takeaways and slow down slightly before your final line.',
+              ],
+            };
+          }
+        }
+        return {
+          category: 'general',
+          trackLabel: 'Structured Communication & Fluency',
+          wpmMin: 125, wpmMax: 155, targetEye: 75, targetPosture: 75,
+          strength: 'Consistent vocal engagement focused on clear everyday expression.',
+          improvement: 'Lead with your core takeaway upfront and illustrate ideas with one concrete example.',
+          tips: [
+            'Lead with one crisp takeaway sentence before adding background context.',
+            'Trade reflexive fillers for a calm 1-second silent breath between points.',
+          ],
+        };
+      };
+
+      const roleSpec = detectLocalRoleSpec(activeTopic, currentMeta?.targetRole, currentMeta?.accountTrack);
       const localStrengths: string[] = [];
       const localImprovements: string[] = [];
 
-      if (finalEyeContact >= 75) {
-        localStrengths.push(`Direct camera gaze maintained (${finalEyeContact}%), projecting confident virtual authority`);
+      if (finalEyeContact >= roleSpec.targetEye) {
+        localStrengths.push(`Camera focus at ${finalEyeContact}% met the ${roleSpec.targetEye}%+ target for ${roleSpec.trackLabel}.`);
       } else {
-        localImprovements.push(`Elevate laptop & hold camera lens gaze (achieved ${finalEyeContact}%, target 75%+)`);
+        localImprovements.push(`Raise camera lens focus toward ${roleSpec.targetEye}%+ for ${roleSpec.trackLabel} (recorded ${finalEyeContact}%).`);
       }
 
-      if (finalPosture >= 75) {
-        localStrengths.push(`Upright spinal alignment (${finalPosture}%) supporting clear vocal projection`);
+      if (finalPosture >= roleSpec.targetPosture) {
+        localStrengths.push(`Upright posture alignment (${finalPosture}%) projected physical poise for ${roleSpec.trackLabel}.`);
       } else {
-        localImprovements.push(`Sit upright and square your shoulders (achieved ${finalPosture}%) to avoid slumping`);
+        localImprovements.push(`Square shoulders upright (posture ${finalPosture}% vs ${roleSpec.targetPosture}%+ goal for ${roleSpec.trackLabel}).`);
       }
 
-      if (finalWPM >= 125 && finalWPM <= 165) {
-        localStrengths.push(`Optimal executive speaking rhythm (${finalWPM} WPM) for clear idea retention`);
-      } else if (finalWPM > 0 && finalWPM < 125) {
-        localImprovements.push(`Pick up your speaking pace (${finalWPM} WPM). Aim for 130–155 WPM in competitive interviews`);
-      } else if (finalWPM > 165) {
-        localImprovements.push(`Pacing was rapid (${finalWPM} WPM). Insert deliberate pauses between key points`);
+      if (finalWPM >= roleSpec.wpmMin && finalWPM <= roleSpec.wpmMax) {
+        localStrengths.push(`Speaking cadence (${finalWPM} WPM) landed directly inside the ${roleSpec.wpmMin}-${roleSpec.wpmMax} WPM sweet spot for ${roleSpec.trackLabel}.`);
+      } else if (finalWPM > 0 && finalWPM < roleSpec.wpmMin) {
+        localImprovements.push(`Gentle pacing boost needed (${finalWPM} WPM vs ${roleSpec.wpmMin}-${roleSpec.wpmMax} WPM target for ${roleSpec.trackLabel}).`);
+      } else if (finalWPM > roleSpec.wpmMax) {
+        localImprovements.push(`Cadence ran brisk at ${finalWPM} WPM vs ${roleSpec.wpmMin}-${roleSpec.wpmMax} WPM ideal for ${roleSpec.trackLabel}; add 1s pauses.`);
       }
 
       if (wordsCount < 8 || finalWPM <= 0) {
-        localImprovements.push(`Only ${wordsCount} spoken word(s) detected — speak clearly into the mic for 15+ seconds for full speech analysis`);
+        localImprovements.push(`Only ${wordsCount} spoken word(s) transcribed on "${activeTopic}" — speak 20+ seconds near the mic for full audio scoring.`);
       } else if (finalFillerCount === 0 && wordsCount >= 12) {
-        localStrengths.push("Disciplined articulation with zero filler crutches detected");
+        localStrengths.push(`Zero filler crutches across ${wordsCount} spoken words on "${activeTopic}".`);
       } else if (finalFillerCount <= 2) {
-        localStrengths.push(`Clean verbal delivery with minimal fillers (${finalFillerCount} noted)`);
+        localStrengths.push(`Clean verbal discipline (${finalFillerCount} minor filler noted on "${activeTopic}").`);
       } else {
-        localImprovements.push(`Replace reflexive sounds (${finalFillerCount} fillers detected) with silent 1-second pauses`);
+        localImprovements.push(`Replace ${finalFillerCount} hesitation crutches detected on "${activeTopic}" with a calm silent breath.`);
       }
 
-      if (/\b(debate|motion|mun|gd|group discussion|rebuttal|extempore)\b/i.test(scenarioLower)) {
-        localStrengths.push("Assertive vocal energy suited for structured debate and group discussion");
-        localImprovements.push("Open with a clear claim, acknowledge counter-views cleanly, and back points with evidence");
-      } else if (/\b(public speaking|keynote|speech|welcoming|assembly|storytelling|elocution)\b/i.test(scenarioLower)) {
-        localStrengths.push("Engaging stage presence oriented toward audience connection");
-        localImprovements.push("Pause for 1 full second before key takeaways and anchor gaze on your closing line");
-      } else if (/\b(pitch|startup|investor|founder|hackathon)\b/i.test(scenarioLower)) {
-        localStrengths.push("Forward-leaning energy suited for pitch presentations");
-        localImprovements.push("State your user pain-point in the first 15 seconds, backed by measurable outcomes");
-      } else if (/\b(hr|placement|interview|behavioral)\b/i.test(scenarioLower)) {
-        localStrengths.push("Composed delivery suited for interview evaluation");
-        localImprovements.push("Structure behavioral answers using STAR (Situation -> Task -> Action -> Measurable Result)");
-      } else if (/\b(viva|capstone|system design|coding|software engineering|architecture)\b/i.test(scenarioLower)) {
-        localStrengths.push("Focused explanation of technical design concepts");
-        localImprovements.push("Quantify engineering trade-offs and system bottlenecks clearly");
+      if (localStrengths.length < 2) {
+        localStrengths.push(roleSpec.strength);
+      }
+      if (localImprovements.length < 2) {
+        localImprovements.push(roleSpec.improvement);
       }
 
       const localBackup = {
@@ -835,8 +1024,13 @@ export default function Practice() {
         eyeContactData,
         postureData,
         createdAt: new Date().toISOString(),
-        strengths: localStrengths.length > 0 ? localStrengths : ["Completed the practice session", "Composed delivery"],
-        improvements: localImprovements.length > 0 ? localImprovements : ["Maintain steady 130-155 WPM conversational pacing", "Keep practicing to eliminate fillers"]
+        strengths: localStrengths.slice(0, 3),
+        improvements: localImprovements.slice(0, 3),
+        progressInsights: {
+          candidateName: currentUserObj?.name || 'Speaker',
+          trackLabel: roleSpec.trackLabel,
+          roleSpecificTips: roleSpec.tips,
+        },
       };
 
       sessionStorage.setItem(`session_data_${targetSessionId}`, JSON.stringify(localBackup));
@@ -853,7 +1047,7 @@ export default function Practice() {
       }
 
       const formData = new FormData();
-      formData.append('audio', audioBlob, 'recording.webm');
+      formData.append('audio', audioBlob, `recording.${extension || 'webm'}`);
       formData.append('duration', actualDuration.toString());
       formData.append('eyeContactPercentage', finalEyeContact.toString());
       formData.append('postureScore', finalPosture.toString());
@@ -872,9 +1066,15 @@ export default function Practice() {
         });
         if (resp.ok) {
           const data = await resp.json();
+          const serverTranscript = (data.session?.transcript || '').trim();
+          const localTx = (localBackup.transcript || '').trim();
+          const bestTranscript = serverTranscript.length >= localTx.length * 0.7 && serverTranscript.length > 0
+            ? serverTranscript
+            : (localTx || serverTranscript);
           const mergedSession = {
             ...localBackup,
             ...(data.session || {}),
+            transcript: bestTranscript,
             strengths: (data.session?.strengths && data.session.strengths.length > 0) ? data.session.strengths : localBackup.strengths,
             improvements: (data.session?.improvements && data.session.improvements.length > 0) ? data.session.improvements : localBackup.improvements,
             aiSummary: data.aiSummary || undefined,
@@ -1066,7 +1266,34 @@ export default function Practice() {
             </Badge>
           </div>
         </CardHeader>
-        <CardContent className="p-3">
+        <CardContent className="p-3 space-y-2">
+          {/* Real-Time Mic Input Signal Bar */}
+          <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
+            <Mic className={`h-3 w-3 shrink-0 ${micLevel > 8 ? 'text-emerald-500' : 'text-muted-foreground'}`} />
+            <span className="shrink-0 font-medium">Mic Signal</span>
+            <div className="flex-1 h-1.5 bg-muted rounded-full overflow-hidden">
+              <div
+                className={`h-full transition-all duration-75 rounded-full ${
+                  micLevel > 15 ? 'bg-emerald-500' : micLevel > 4 ? 'bg-amber-400' : 'bg-slate-400/50'
+                }`}
+                style={{ width: `${Math.min(100, micLevel)}%` }}
+              />
+            </div>
+            <span className="font-mono w-7 text-right">{micLevel}%</span>
+          </div>
+
+          {(micError || sttStatusNote || (isRecording && duration >= 6 && peakMicLevel < 3)) && (
+            <div className="px-2.5 py-1.5 rounded bg-amber-500/10 border border-amber-500/30 text-[10px] text-amber-700 dark:text-amber-300 flex items-center gap-1.5">
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {micError ||
+                  (isRecording && duration >= 6 && peakMicLevel < 3
+                    ? 'Mic looks quiet or muted — check your microphone selection below or speak closer to the mic.'
+                    : sttStatusNote)}
+              </span>
+            </div>
+          )}
+
           <div 
             ref={transcriptScrollRef}
             className="h-36 overflow-y-auto font-mono text-[11px] text-foreground/90 leading-relaxed bg-muted/20 p-2.5 rounded border border-border/30 scroll-smooth"
@@ -1256,6 +1483,27 @@ export default function Practice() {
                   <option value="en-US">English (US)</option>
                 </select>
               </div>
+              {audioDevices.length > 0 && (
+                <div className="w-full sm:w-44 space-y-1">
+                  <Label htmlFor="mic-device-select" className="text-xs font-semibold text-foreground flex items-center gap-1">
+                    <Mic className="h-3 w-3 text-primary" />
+                    <span>Microphone</span>
+                  </Label>
+                  <select
+                    id="mic-device-select"
+                    value={selectedMicId}
+                    onChange={(e) => setSelectedMicId(e.target.value)}
+                    className="w-full h-8 sm:h-9 rounded-md border border-input bg-background px-2.5 text-xs font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-ring truncate"
+                  >
+                    <option value="">System Default Mic</option>
+                    {audioDevices.map((dev) => (
+                      <option key={dev.deviceId} value={dev.deviceId}>
+                        {dev.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
           ) : (
             <div className="flex items-center gap-3">

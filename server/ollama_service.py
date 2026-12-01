@@ -151,35 +151,205 @@ async def _call_groq_json(
                 print(f"[AI ROUTER] Groq {model_id} error: {e}")
     return None, ""
 
-COACH_PROMPT_TEMPLATE = """You are the Lead Executive Speech & Communication Coach for VaniDarpan (Universal AI Communication & Confidence Practice Platform).
-Analyze this practice session telemetry and provide authoritative, personalized, non-generic feedback.
+ROLE_EVALUATION_RUBRICS: Dict[str, Dict[str, Any]] = {
+    "educator": {
+        "label": "Faculty Lecture, Teaching & Academic Seminar",
+        "wpm_min": 115,
+        "wpm_max": 142,
+        "target_eye": 75,
+        "target_posture": 78,
+        "rubric": (
+            "Evaluate instructional clarity: (1) intuitive concept framing before technical notation, "
+            "(2) concrete classroom examples or analogies, (3) calm 115-142 WPM pacing for student comprehension, "
+            "(4) warm eye scan and upright stance that projects scholarly authority."
+        ),
+        "tips": [
+            "Open each concept with a 1-sentence intuition or relatable campus analogy before giving definitions.",
+            "Pause 1-2 seconds after core formulas or takeaways so listeners absorb key steps before moving on.",
+        ],
+    },
+    "technical": {
+        "label": "Technical Interview, System Design & Viva Defense",
+        "wpm_min": 122,
+        "wpm_max": 150,
+        "target_eye": 70,
+        "target_posture": 75,
+        "rubric": (
+            "Evaluate engineering rigor: (1) clear end-to-end system flow before implementation details, "
+            "(2) explicit architecture trade-offs ('because / rather than / scaling cost'), "
+            "(3) handling constraints, edge cases, and reliability instead of listing buzzwords."
+        ),
+        "tips": [
+            "Use PREP for architecture answers: State Point, Engineering Reason, Concrete Trade-off/Example, and Outcome.",
+            "Connect tools with explicit 'why' logic (latency, consistency, privacy, or cost) rather than naming a flat list.",
+        ],
+    },
+    "interview": {
+        "label": "HR, Behavioral & Placement Interview",
+        "wpm_min": 130,
+        "wpm_max": 155,
+        "target_eye": 75,
+        "target_posture": 75,
+        "rubric": (
+            "Evaluate candidate readiness: (1) crisp opening headline directly answering the prompt, "
+            "(2) clear personal ownership ('I diagnosed / built / resolved') rather than vague team statements, "
+            "(3) STAR progression leading to a concrete outcome, paired with calm 130-155 WPM composure."
+        ),
+        "tips": [
+            "Keep STAR concise: spend 20% on Situation/Task, 55% on YOUR specific Actions, and 25% on Measurable Result.",
+            "Lead with active ownership verbs ('Architected', 'Led', 'Resolved') and keep chin level toward the camera.",
+        ],
+    },
+    "debate": {
+        "label": "Debate, Motion, MUN & Group Discussion",
+        "wpm_min": 135,
+        "wpm_max": 162,
+        "target_eye": 75,
+        "target_posture": 80,
+        "rubric": (
+            "Evaluate persuasive argumentation: (1) unambiguous stance in the first 10 seconds, "
+            "(2) causal reasoning backed by real-world policy/market examples, "
+            "(3) preempting or rebutting the strongest counter-view cleanly without tentative hedging."
+        ),
+        "tips": [
+            "Declare your core contention upfront, support it with one concrete precedent, then weigh why the downside is smaller.",
+            "Replace hedging ('I feel like', 'basically') with decisive bridges ('The empirical evidence shows...', 'Even granting that...').",
+        ],
+    },
+    "pitch": {
+        "label": "Startup Pitch, Demo Day & Client Persuasion",
+        "wpm_min": 138,
+        "wpm_max": 165,
+        "target_eye": 80,
+        "target_posture": 80,
+        "rubric": (
+            "Evaluate conviction and urgency: (1) painful real-world problem hook in the first 15 seconds, "
+            "(2) unmistakable differentiator over existing alternatives, "
+            "(3) grounded validation/pilot evidence and a bold, clear closing ask."
+        ),
+        "tips": [
+            "Anchor your opening in who hurts today and why existing fixes fail before describing features.",
+            "Hold 80%+ lens focus on your closing call-to-action — never trail off on 'thank you'.",
+        ],
+    },
+    "leadership": {
+        "label": "Leadership, Management & Product Strategy",
+        "wpm_min": 125,
+        "wpm_max": 150,
+        "target_eye": 78,
+        "target_posture": 80,
+        "rubric": (
+            "Evaluate executive clarity: (1) bottom-line decision or priority stated upfront, "
+            "(2) structured stakeholder/risk alignment across teams, "
+            "(3) crisp next-step ownership with measured, authoritative pacing (125-150 WPM)."
+        ),
+        "tips": [
+            "Lead executive updates with BLUF (Bottom Line Up Front), then group supporting rationale into two or three pillars.",
+            "Name constraints, risks, and decision owners explicitly to align stakeholders fast.",
+        ],
+    },
+    "speaking": {
+        "label": "Keynote, Campus Address & Public Speaking",
+        "wpm_min": 120,
+        "wpm_max": 145,
+        "target_eye": 75,
+        "target_posture": 80,
+        "rubric": (
+            "Evaluate stage command: (1) engaging opening hook (question, contrast, or story), "
+            "(2) clean thematic flow (Rule of Three) easy to follow by ear, "
+            "(3) deliberate 1-second silent pauses before key takeaways paired with upright stage presence."
+        ),
+        "tips": [
+            "Open with a sharp relatable contrast or question for the room instead of generic greetings alone.",
+            "Slow down right before your final closing sentence and pause cleanly so the takeaway lands.",
+        ],
+    },
+    "general": {
+        "label": "Structured Communication & Everyday Fluency",
+        "wpm_min": 125,
+        "wpm_max": 155,
+        "target_eye": 75,
+        "target_posture": 75,
+        "rubric": (
+            "Evaluate everyday clarity: (1) direct main point without long wind-ups, "
+            "(2) concrete example grounding abstract thoughts, "
+            "(3) minimal verbal crutches paired with balanced eye gaze and posture."
+        ),
+        "tips": [
+            "State your main point in one crisp sentence before adding supporting background.",
+            "Trade filler words ('um', 'like', 'basically') for a 1-second silent breath between thoughts.",
+        ],
+    },
+}
+
+
+def _detect_scenario_category(
+    topic: str,
+    target_role: Optional[str] = None,
+    account_track: Optional[str] = None,
+) -> str:
+    """Resolve role category prioritizing explicit scenario topic, then user's target_role/account_track."""
+    candidates = [topic or "", f"{target_role or ''} {account_track or ''}"]
+    patterns = [
+        ("educator", r'\b(professor|faculty|lecturer|teacher|teaching|classroom|pedagogy|academic|department lecture|convocation|hod|dean|seminar|welcome address)\b'),
+        ("debate", r'\b(debate|motion|mun|gd|group discussion|roundtable|rebuttal|extempore|panel discussion)\b'),
+        ("technical", r'\b(viva|capstone|system design|coding|software engineering|architecture|backend|frontend|technical interview|technical round|sde|algorithm|devops|database|api design)\b'),
+        ("pitch", r'\b(pitch|startup|investor|founder|hackathon|venture|demo day|fundraising|sales|client|negotiation)\b'),
+        ("leadership", r'\b(leadership|management|manager|product manager|pm case|executive brief|townhall|stakeholder|strategy|director|team lead)\b'),
+        ("interview", r'\b(hr|placement|interview|behavioral|behavioural|self[- ]?introduction|self[- ]?intro|recruiter|hiring)\b'),
+        ("speaking", r'\b(public speaking|keynote|speech|welcoming|farewell|assembly|storytelling|elocution|anchoring|emcee|toast)\b'),
+    ]
+    for idx, text in enumerate(candidates):
+        t = text.lower()
+        if not t.strip():
+            continue
+        if idx == 1 and re.search(r'\b(faculty|educator|professor|trainer|academic)\b', t):
+            return "educator"
+        for cat, pat in patterns:
+            if re.search(pat, t):
+                return cat
+    return "general"
+
+
+COACH_PROMPT_TEMPLATE = """You are a domain-expert Communication & Executive Coach on VaniDarpan.
+Analyze ONLY this speaker's actual session below and evaluate strictly through the practiced role's rubric.
+
+ROLE TRACK: {role_label}
+PRACTICED TOPIC / SCENARIO: {role}
+ROLE EVALUATION RUBRIC:
+{role_rubric}
+
 SESSION TELEMETRY:
-- Eye Contact / Camera Fixation: {eye_contact:.1f}%
-- Posture Alignment Score: {posture:.1f}%
-- Speaking Rate: {wpm:.1f} WPM (Professional baseline: 130-155 WPM)
+- Eye Contact / Camera Fixation: {eye_contact:.1f}% (Role target: {target_eye}%+)
+- Posture Alignment Score: {posture:.1f}% (Role target: {target_posture}%+)
+- Speaking Rate: {wpm:.1f} WPM (Role sweet spot: {wpm_range} WPM)
 - Filler Word Count: {fillers}
 - Duration: {duration_formatted}
-- Scenario Context / Target Role: {role}
 - Language Mode: {language}
 {profile_section}{context_section}
-TRANSCRIPT SEGMENT (from live browser speech recognition — may contain phonetic STT typos):
+TRANSCRIPT SEGMENT (from live microphone recognition — may contain phonetic STT typos):
 {transcript_preview}
-CRITICAL RULES:
-1. NEVER give generic advice like "practice with a mirror", "record yourself", or "keep it up".
-2. If the transcript has obvious speech-recognition phonetic mishears (like 'Pani Darpan' for 'VaniDarpan', 'postpaid sequel' for 'PostgreSQL', 'face Smash' for 'FaceMesh', 'brock' for 'Groq'), understand what the speaker REALLY meant.
-3. Personalize feedback to the candidate's name and practice history if provided (e.g., highlight improvements or dips compared to previous sessions).
-4. If Language Mode is "hi-IN" (Hindi), analyze the Hindi/Hinglish speech naturally and write clear, encouraging coaching feedback in simple Hinglish/Hindi-friendly phrasing.
-5. Reference actual topics or ideas from the TRANSCRIPT SEGMENT cleanly.
-6. Output strict JSON with NO markdown code fences, matching this schema:
+
+STRICT ANTI-REPETITION & ROLE-ACCURACY RULES:
+1. NEVER write generic boilerplate ("practice with a mirror", "keep it up", "maintain good eye contact and posture", or canned phrasing usable for every user).
+2. Anchor EVERY strength and improvement in THIS speaker's real transcript ideas/phrases + THEIR exact role track ({role_label}).
+   - E.g. for Faculty/Professor: focus on conceptual scaffolding, example clarity, pacing for comprehension, academic authority.
+   - E.g. for Technical Interview/Viva: focus on system flow, engineering trade-offs, scalability/privacy reasoning.
+   - E.g. for HR/Placement: focus on personal accountability, STAR clarity, measurable impact.
+   - E.g. for Debate/GD: focus on decisive stance, causal proof, counter-argument rebuttal.
+3. Do NOT repeat raw benchmark labels that already appear in telemetry cards unless explaining WHY it matters for {role_label}.
+4. Understand phonetic STT typos cleanly from context (e.g. 'Pani Darpan'->'VaniDarpan', 'postpaid sequel'->'PostgreSQL', 'face Smash'->'FaceMesh', 'brock'->'Groq').
+5. If Language Mode is "hi-IN", respond naturally in clear Hindi-friendly Hinglish.
+6. Set "confidence_score" honestly (cap below 55 if WPM=0 or fewer than 8 words).
+7. Output strict JSON with NO markdown code fences matching this schema:
 {{
-  "summary": "1-2 sentence personalized executive synthesis of performance & progress",
-  "strengths": ["2-3 specific things done well based on telemetry, history, and transcript"],
-  "improvements": ["2-3 high-leverage micro-actions to implement immediately"],
-  "confidence_score": 85,
-  "role_specific_tips": ["2 expert techniques for {role}"]
+  "summary": "1-2 sentence role-calibrated synthesis mentioning what the speaker actually covered and their clearest growth lever",
+  "strengths": ["2-3 specific strengths quoting or referencing actual ideas/signals from this session for {role_label}"],
+  "improvements": ["2-3 specific, role-tailored upgrades citing what to tighten or add to THIS response"],
+  "confidence_score": 78,
+  "role_specific_tips": ["2 advanced techniques specific to {role_label} tailored to this speaker's delivery"]
 }}
 """
-
 
 
 def _build_profile_section(user_profile: Optional[Dict[str, Any]]) -> str:
@@ -189,11 +359,11 @@ def _build_profile_section(user_profile: Optional[Dict[str, Any]]) -> str:
     if user_profile.get("name"):
         lines.append(f"- Speaker Name: {user_profile['name']}")
     if user_profile.get("account_track"):
-        lines.append(f"- Background / Persona: {user_profile['account_track']}")
+        lines.append(f"- Account Track: {user_profile['account_track']}")
     if user_profile.get("target_role"):
-        lines.append(f"- Primary Speaking Goal: {user_profile['target_role']}")
+        lines.append(f"- Target Role: {user_profile['target_role']}")
     if user_profile.get("skill_level"):
-        lines.append(f"- Self-Rated Comfort Level: {user_profile['skill_level']}")
+        lines.append(f"- Comfort Level: {user_profile['skill_level']}")
     if user_profile.get("institution"):
         lines.append(f"- School / College / Org: {user_profile['institution']}")
     total = user_profile.get("total_sessions", 0)
@@ -209,6 +379,42 @@ def _build_profile_section(user_profile: Optional[Dict[str, Any]]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _format_coach_prompt(
+    eye_contact: float,
+    posture: float,
+    wpm: float,
+    fillers: int,
+    duration: int,
+    transcript: str,
+    role: str,
+    context: str,
+    user_profile: Optional[Dict[str, Any]] = None,
+    language: str = "en-IN",
+    max_transcript_chars: int = 2000,
+) -> str:
+    target_role = (user_profile or {}).get("target_role")
+    account_track = (user_profile or {}).get("account_track")
+    cat = _detect_scenario_category(role, target_role=target_role, account_track=account_track)
+    rubric_info = ROLE_EVALUATION_RUBRICS.get(cat, ROLE_EVALUATION_RUBRICS["general"])
+    context_sec = f"\nADDITIONAL CONTEXT: {context}\n" if context else ""
+    return COACH_PROMPT_TEMPLATE.format(
+        role_label=rubric_info["label"],
+        role_rubric=rubric_info["rubric"],
+        eye_contact=eye_contact,
+        posture=posture,
+        wpm=wpm,
+        target_eye=rubric_info["target_eye"],
+        target_posture=rubric_info["target_posture"],
+        wpm_range=f"{rubric_info['wpm_min']}-{rubric_info['wpm_max']}",
+        fillers=fillers,
+        duration_formatted=f"{duration}s ({duration // 60}m {duration % 60}s)",
+        role=role,
+        language=language or "en-IN",
+        profile_section=_build_profile_section(user_profile),
+        context_section=context_sec,
+        transcript_preview=transcript[:max_transcript_chars] if transcript else "(No spoken words recorded yet)",
+    )
+
 
 async def generate_feedback(
     eye_contact_pct: float,
@@ -223,10 +429,10 @@ async def generate_feedback(
     language: str = "en-IN"
 ) -> Dict[str, Any]:
     """
-    Generate comprehensive executive communication feedback using multi-tier AI routing:
+    Generate executive communication feedback using multi-tier AI routing:
     Tier 1: Cloud Gemini / Groq / OpenAI (if configured in environment)
     Tier 2: Local Ollama (if running)
-    Tier 3: VaniDarpan Autonomous Executive Speech Engine (VASE)
+    Tier 3: VaniDarpan Autonomous Executive Speech Engine (VASE - Role-Calibrated Heuristic Engine)
     """
     clean_transcript = (transcript or "").strip()
     clean_role = role or "General Practice"
@@ -272,7 +478,6 @@ async def generate_feedback(
     )
 
 
-
 async def _try_gemini(
     api_key: str,
     eye_contact: float,
@@ -286,22 +491,11 @@ async def _try_gemini(
     user_profile: Optional[Dict[str, Any]] = None,
     language: str = "en-IN"
 ) -> Optional[Dict[str, Any]]:
-    context_sec = f"\nADDITIONAL CONTEXT: {context}\n" if context else ""
-    prompt = COACH_PROMPT_TEMPLATE.format(
-        eye_contact=eye_contact,
-        posture=posture,
-        wpm=wpm,
-        fillers=fillers,
-        duration_formatted=f"{duration}s ({duration//60}m {duration%60}s)",
-        role=role,
-        language=language or "en-IN",
-        profile_section=_build_profile_section(user_profile),
-        context_section=context_sec,
-        transcript_preview=transcript[:2000] if transcript else "(No spoken words recorded yet)"
+    prompt = _format_coach_prompt(
+        eye_contact, posture, wpm, fillers, duration, transcript, role, context, user_profile, language, max_transcript_chars=2200
     )
-    data, _ = await _call_gemini_json(api_key, prompt, temperature=0.4, timeout_sec=16.0)
+    data, _ = await _call_gemini_json(api_key, prompt, temperature=0.45, timeout_sec=16.0)
     return _normalize_coach_json(data)
-
 
 
 async def _try_groq(
@@ -317,22 +511,11 @@ async def _try_groq(
     user_profile: Optional[Dict[str, Any]] = None,
     language: str = "en-IN"
 ) -> Optional[Dict[str, Any]]:
-    context_sec = f"\nADDITIONAL CONTEXT: {context}\n" if context else ""
-    prompt = COACH_PROMPT_TEMPLATE.format(
-        eye_contact=eye_contact,
-        posture=posture,
-        wpm=wpm,
-        fillers=fillers,
-        duration_formatted=f"{duration}s ({duration//60}m {duration%60}s)",
-        role=role,
-        language=language or "en-IN",
-        profile_section=_build_profile_section(user_profile),
-        context_section=context_sec,
-        transcript_preview=transcript[:2000] if transcript else "(No spoken words recorded yet)"
+    prompt = _format_coach_prompt(
+        eye_contact, posture, wpm, fillers, duration, transcript, role, context, user_profile, language, max_transcript_chars=2200
     )
-    data, _ = await _call_groq_json(api_key, prompt, temperature=0.35, timeout_sec=10.0)
+    data, _ = await _call_groq_json(api_key, prompt, temperature=0.4, timeout_sec=10.0)
     return _normalize_coach_json(data)
-
 
 
 async def _try_openai(
@@ -351,26 +534,16 @@ async def _try_openai(
     try:
         url = "https://api.openai.com/v1/chat/completions"
         headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-        context_sec = f"\nADDITIONAL CONTEXT: {context}\n" if context else ""
-        prompt = COACH_PROMPT_TEMPLATE.format(
-            eye_contact=eye_contact,
-            posture=posture,
-            wpm=wpm,
-            fillers=fillers,
-            duration_formatted=f"{duration}s ({duration//60}m {duration%60}s)",
-            role=role,
-            language=language or "en-IN",
-            profile_section=_build_profile_section(user_profile),
-            context_section=context_sec,
-            transcript_preview=transcript[:2000] if transcript else "(No spoken words recorded yet)"
+        prompt = _format_coach_prompt(
+            eye_contact, posture, wpm, fillers, duration, transcript, role, context, user_profile, language, max_transcript_chars=2200
         )
         payload = {
             "model": "gpt-4o-mini",
             "messages": [
-                {"role": "system", "content": "You are an executive speech coach. Output valid JSON only."},
+                {"role": "system", "content": "You are a domain-specific speech coach. Output strict JSON only."},
                 {"role": "user", "content": prompt}
             ],
-            "temperature": 0.3,
+            "temperature": 0.35,
             "response_format": {"type": "json_object"}
         }
         async with httpx.AsyncClient(timeout=12.0) as client:
@@ -382,7 +555,6 @@ async def _try_openai(
     except Exception as e:
         print(f"[AI ROUTER] OpenAI call skipped: {e}")
     return None
-
 
 
 async def _try_ollama(
@@ -398,18 +570,8 @@ async def _try_ollama(
     language: str = "en-IN"
 ) -> Optional[Dict[str, Any]]:
     try:
-        context_sec = f"\nADDITIONAL CONTEXT: {context}\n" if context else ""
-        prompt = COACH_PROMPT_TEMPLATE.format(
-            eye_contact=eye_contact,
-            posture=posture,
-            wpm=wpm,
-            fillers=fillers,
-            duration_formatted=f"{duration}s ({duration//60}m {duration%60}s)",
-            role=role,
-            language=language or "en-IN",
-            profile_section=_build_profile_section(user_profile),
-            context_section=context_sec,
-            transcript_preview=transcript[:1500] if transcript else "(No spoken words recorded yet)"
+        prompt = _format_coach_prompt(
+            eye_contact, posture, wpm, fillers, duration, transcript, role, context, user_profile, language, max_transcript_chars=1500
         )
         def _sync_call():
             return ollama.chat(
@@ -510,20 +672,40 @@ def _repair_stt_transcript(text: str) -> str:
 
 
 
-def _detect_scenario_category(topic: str) -> str:
-    t = (topic or "").lower()
-    if re.search(r'\b(debate|motion|mun|gd|group discussion|roundtable|rebuttal|extempore)\b', t):
-        return "debate"
-    if re.search(r'\b(public speaking|keynote|speech|welcoming|assembly|storytelling|elocution|anchoring)\b', t):
-        return "speaking"
-    if re.search(r'\b(pitch|startup|investor|founder|hackathon|venture|demo)\b', t):
-        return "pitch"
-    if re.search(r'\b(hr|placement|interview|behavioral|self[- ]?introduction)\b', t):
-        return "interview"
-    if re.search(r'\b(viva|capstone|system design|coding|software engineering|architecture|backend|frontend|technical interview)\b', t):
-        return "technical"
-    return "general"
+_SIGNAL_STOPWORDS = {
+    "this", "that", "with", "from", "they", "them", "their", "have", "been", "were", "will",
+    "would", "could", "should", "about", "there", "these", "those", "which", "where", "when",
+    "what", "into", "over", "also", "then", "than", "very", "just", "some", "more", "most",
+    "like", "basically", "actually", "really", "well", "good", "make", "made", "such", "many",
+    "each", "every", "here", "today", "hello", "everyone", "thank", "thanks", "welcome", "please",
+    "talk", "talking", "speak", "speaking", "session", "practice", "topic",
+    "across", "during", "because", "while", "though", "although", "since", "using", "through",
+    "around", "before", "after", "under", "between", "within", "without", "among", "against",
+    "first", "second", "third", "high", "three", "percent",
+}
 
+
+def _extract_transcript_signals(transcript: str) -> Dict[str, Any]:
+    """Extract real linguistic evidence from spoken speech so feedback never relies on boilerplate."""
+    repaired = _repair_stt_transcript(transcript)
+    raw_words = [w for w in re.findall(r'\b[a-zA-Z][a-zA-Z0-9-]*\b', repaired.lower()) if len(w) >= 2]
+    content_counts: Dict[str, int] = {}
+    for w in raw_words:
+        if len(w) >= 4 and w not in _SIGNAL_STOPWORDS and not w.isdigit():
+            content_counts[w] = content_counts.get(w, 0) + 1
+    top_terms = [k for k, _ in sorted(content_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:4]]
+    low = repaired.lower()
+    return {
+        "repaired": repaired,
+        "word_count": len(re.findall(r'\b\w+\b', repaired)),
+        "top_terms": top_terms,
+        "has_numbers": bool(re.search(r'\b\d+(?:\.\d+)?%?(?:\s*(?:ms|sec|seconds|minutes|hrs|hours|users|students|people|times|x|lakhs|crores|k|m))?\b', low)),
+        "has_examples": bool(re.search(r'\b(for example|for instance|such as|consider|imagine|specifically|case study|real world|real-world)\b', low)),
+        "has_reasoning": bool(re.search(r'\b(because|therefore|however|consequently|instead|trade-?off|whereas|although|even though|so that|while)\b', low)),
+        "has_ownership": bool(re.search(r'\b(i built|i led|i designed|i created|i solved|i managed|i handled|my role|my responsibility|we delivered)\b', low)),
+        "has_counter": bool(re.search(r'\b(however|although|on the other hand|critics|even if|despite|counter|opposing)\b', low)),
+        "has_engagement": ("?" in repaired) or bool(re.search(r'\b(notice|imagine|think about|ask yourself|let us|consider why|students|audience)\b', low)),
+    }
 
 
 def generate_intelligent_feedback(
@@ -540,109 +722,112 @@ def generate_intelligent_feedback(
 ) -> Dict[str, Any]:
     """
     VaniDarpan Autonomous Executive Speech Engine (VASE)
-    High-fidelity, transcript-aware, role-grounded heuristic feedback.
-    Guaranteed zero latency, zero hallucination, and zero generic bot filler.
+    Role-calibrated, transcript-grounded heuristic evaluator when cloud LLMs are unavailable.
     """
-    strengths = []
-    improvements = []
-    role_lower = (role or "").lower()
-    transcript_lower = (transcript or "").lower()
-    words = [w for w in re.findall(r'\b\w+\b', transcript_lower) if len(w) > 1]
-    word_count = len(words)
-    # 1. Gaze & Virtual Presence Analysis
-    if eye_contact_pct >= 80:
-        strengths.append(f"Commanding camera intimacy ({eye_contact_pct:.0f}%), establishing an authoritative, trustworthy executive presence.")
-    elif eye_contact_pct >= 65:
-        strengths.append(f"Steady direct eye contact ({eye_contact_pct:.0f}%), maintaining consistent viewer engagement.")
-    else:
-        improvements.append(f"Gaze drifted below professional benchmark ({eye_contact_pct:.0f}% recorded). Fix your gaze directly onto the webcam lens to project conviction.")
-    # 2. Ergonomics & Postural Alignment
-    if posture_score >= 80:
-        strengths.append(f"Exceptional upright spinal posture ({posture_score:.0f}%), ensuring unrestricted diaphragm expansion and resonant vocal projection.")
-    elif posture_score >= 65:
-        strengths.append(f"Stable shoulder and neck alignment ({posture_score:.0f}%), conveying physical poise.")
-    else:
-        improvements.append(f"Upper torso slouching detected ({posture_score:.0f}%). Roll shoulders back and keep chin parallel to the floor to enhance acoustic depth.")
-    # 3. Vocal Cadence & Information Density
-    if 130 <= wpm <= 160:
-        strengths.append(f"Ideal executive cadence ({wpm:.0f} WPM), balancing persuasive momentum with cognitive clarity.")
-    elif 0 < wpm < 125:
-        improvements.append(f"Delivery cadence is deliberate ({wpm:.0f} WPM). Calibrate velocity upward to 135–150 WPM to signal prompt fluency and decisiveness.")
-    elif wpm > 165:
-        improvements.append(f"High-velocity articulation ({wpm:.0f} WPM). Insert deliberate 1-second pauses before key arguments to ensure cognitive retention.")
-    # 4. Lexical Articulation & Verbal Crutches (Zero-Bluff check)
-    from audio_utils import detect_filler_words
+    profile = user_profile or {}
+    category = _detect_scenario_category(
+        role,
+        target_role=profile.get("target_role"),
+        account_track=profile.get("account_track"),
+    )
+    rubric = ROLE_EVALUATION_RUBRICS.get(category, ROLE_EVALUATION_RUBRICS["general"])
+    role_label = rubric["label"]
+    wpm_min, wpm_max = rubric["wpm_min"], rubric["wpm_max"]
+    target_eye, target_posture = rubric["target_eye"], rubric["target_posture"]
+
+    signals = _extract_transcript_signals(transcript)
+    word_count = signals["word_count"]
+    top_terms = signals["top_terms"]
+    terms_phrase = ", ".join(f"'{t}'" for t in top_terms[:3])
+
+    from audio_utils import detect_filler_words, generate_confidence_score
     matched_fillers = detect_filler_words(transcript)
     detected_fillers = [item["word"] for item in matched_fillers]
+
+    strengths: List[str] = []
+    improvements: List[str] = []
+
+    # 1. Transcript content & role structure assessment first (unique to what was said & role!)
     if word_count < 8 or wpm <= 0:
         improvements.append(
-            f"Only {word_count} spoken word(s) captured — speak clearly closer to your mic for at least 15–20 seconds so articulation and fillers can be audited accurately."
+            f"Only {word_count} spoken word(s) reached transcription on '{role}'. Speak clearly near the mic for 20+ seconds to score {role_label}."
         )
-    elif filler_count == 0 and word_count >= 15:
-        strengths.append("Disciplined verbal articulation with zero filler crutches ('um', 'like', 'basically', 'matlab') detected.")
-    elif filler_count <= 2:
-        sample = f" ('{detected_fillers[0]}')" if detected_fillers else ""
-        strengths.append(f"Clean verbal flow with only {filler_count} minor filler phrase(s){sample} detected.")
     else:
-        sample = f" ({', '.join(repr(x) for x in detected_fillers[:3])})" if detected_fillers else ""
-        improvements.append(f"Replace reflexive hesitation sounds{sample} ({filler_count} detected) with a poised, intentional silent pause.")
-    # 5. Rhetorical Sophistication & Connectives
-    connectives = ['furthermore', 'consequently', 'specifically', 'in contrast', 'therefore', 'for instance', 'crucially', 'in summary', 'moreover']
-    found_connectives = [c for c in connectives if c in transcript_lower]
-    if len(found_connectives) >= 2:
-        strengths.append(f"Strong argumentative signposting with sophisticated connectors ('{found_connectives[0]}', '{found_connectives[1]}').")
-    # 6. Scenario-Specific Strategic Mastery (fixed word-boundary ordering — never mismatches "technological")
-    category = _detect_scenario_category(role)
-    role_tips = []
-    if category == "debate":
-        role_tips = [
-            "Open with a sharp contention frame and acknowledge the strongest counter-argument before dismantling it with logic.",
-            "Replace hedging ('I think', 'basically') with decisive rhetorical bridges ('Empirical reality shows...', 'Even if we grant that...')."
-        ]
-        if not strengths and word_count >= 10:
-            strengths.append("Engaged directly with a competitive debate motion using live vocal energy.")
-    elif category == "speaking":
-        role_tips = [
-            "Anchor your opening 15 seconds with a vivid question, contrast, or story before listing your core points.",
-            "Hold steady eye contact through your closing takeaway sentence and pause 1 full second for audience resonance."
-        ]
-        if not strengths and word_count >= 10:
-            strengths.append("Demonstrated public-speaking composure oriented toward audience engagement.")
-    elif category == "technical":
-        role_tips = [
-            "Structure technical explanations using PREP: State your Point, Reason, Architecture Example, and Concluding Point.",
-            "Quantify engineering trade-offs (latency vs memory, relational consistency vs throughput) clearly."
-        ]
-        if not strengths and word_count >= 10:
-            strengths.append("Demonstrated focused technical discourse tailored to engineering explanations.")
-    elif category == "interview":
-        role_tips = [
-            "Apply STAR (Situation, Task, Action, Measurable Result) — spend 50% of your answer on YOUR specific actions and measurable impact.",
-            "Lead with crisp impact verbs ('Engineered', 'Resolved', 'Led') instead of passive phrases."
-        ]
-        if not strengths and word_count >= 10:
-            strengths.append("Maintained structured interview composure suited for evaluation panels.")
-    elif category == "pitch":
-        role_tips = [
-            "Hook listeners in the first 15 seconds with the urgent real-world pain point before explaining features.",
-            "Back your solution with one tangible metric or pilot validation and end with a crisp call to action."
-        ]
-        if not strengths and word_count >= 10:
-            strengths.append("Delivered forward-leaning pitch momentum.")
-    else:
-        role_tips = [
-            "Use the Rule of Three to group arguments into 3 memorable pillars with clear vocal transitions.",
-            "Vary vocal inflection and pause cleanly before key claims to command attention."
-        ]
-        if not strengths and word_count >= 10:
-            strengths.append("Demonstrated steady engagement during open communication practice.")
-    # Ensure at least 2 distinct strengths & improvements
-    if len(strengths) < 2:
-        strengths.append("Sustained deliberate acoustic clarity and poised body language during active speech.")
-    if len(improvements) < 2:
-        improvements.append("Incorporate intentional pauses before key takeaways to let the listener fully absorb your core message.")
-    # Honest multi-factor score via audio_utils (prevents bluff inflation on silence)
-    from audio_utils import generate_confidence_score
+        if top_terms:
+            if category == "educator":
+                if signals["has_examples"] or signals["has_engagement"]:
+                    strengths.append(f"Anchored lecture concepts ({terms_phrase}) with relatable framing suited for classroom comprehension.")
+                else:
+                    improvements.append(f"When teaching {terms_phrase}, insert one quick everyday analogy or student check-in question before defining details.")
+            elif category == "technical":
+                if signals["has_reasoning"] or signals["has_numbers"]:
+                    strengths.append(f"Explained technical ideas around {terms_phrase} with cause-and-effect architecture logic rather than isolated buzzwords.")
+                else:
+                    improvements.append(f"For '{role}', go beyond naming {terms_phrase} — state ONE explicit engineering trade-off (latency, cost, or failure handling).")
+            elif category == "interview":
+                if signals["has_ownership"] or signals["has_numbers"]:
+                    strengths.append(f"Demonstrated direct ownership around {terms_phrase} rather than passive background narration.")
+                else:
+                    improvements.append(f"In HR evaluation for '{role}', convert general references to {terms_phrase} into STAR format showing YOUR action and one measurable outcome.")
+            elif category == "debate":
+                if signals["has_counter"] or signals["has_reasoning"]:
+                    strengths.append(f"Built reasoned argumentation across {terms_phrase} using causal or contrasting transition markers.")
+                else:
+                    improvements.append(f"Strengthen your stance on '{role}' by explicitly addressing the strongest counter-argument before proving why {top_terms[0]} prevails.")
+            elif category == "pitch":
+                if signals["has_numbers"] or signals["has_reasoning"]:
+                    strengths.append(f"Grounded your value story around {terms_phrase} with concrete reasoning or proof signals.")
+                else:
+                    improvements.append(f"Pair your pitch narrative ({terms_phrase}) with one quantified learner/user friction metric and end on an explicit closing ask.")
+            elif category == "leadership":
+                if signals["has_reasoning"] or signals["has_ownership"]:
+                    strengths.append(f"Communicated strategic alignment around {terms_phrase} with clear ownership cues.")
+                else:
+                    improvements.append(f"Open '{role}' with your bottom-line priority first, then assign clear risks or next-step owners across {terms_phrase}.")
+            elif category == "speaking":
+                if signals["has_engagement"] or signals["has_examples"]:
+                    strengths.append(f"Connected '{role}' themes ({terms_phrase}) using audience-facing imagery and engaging framing.")
+                else:
+                    improvements.append(f"Open '{role}' with a vivid question or contrast on {top_terms[0]} before walking into your main three takeaways.")
+            else:
+                if signals["has_examples"] or signals["has_reasoning"]:
+                    strengths.append(f"Structured ideas on {terms_phrase} using clear supporting reasoning.")
+                else:
+                    improvements.append(f"Illustrate {terms_phrase} with one real example so listeners immediately grasp your central point.")
+
+        # 2. Articulation & fillers calibrated cleanly
+        if filler_count == 0 and word_count >= 15:
+            strengths.append(f"Crisp verbal discipline across {word_count} spoken words with zero detected filler crutches.")
+        elif filler_count > 2:
+            sample = f" ({', '.join(repr(x) for x in detected_fillers[:3])})" if detected_fillers else ""
+            improvements.append(f"Cut {filler_count} hesitation crutches{sample} detected in '{role}' by holding a calm 1-second silent pause between points.")
+
+    # 3. Role-calibrated pacing evaluation (NO universal interview WPM string!)
+    if word_count >= 8 and wpm > 0:
+        if wpm_min <= wpm <= wpm_max:
+            strengths.append(f"Well-calibrated {wpm:.0f} WPM pace right inside the {wpm_min}-{wpm_max} WPM target for {role_label}.")
+        elif wpm < wpm_min:
+            improvements.append(f"Measured pace was {wpm:.0f} WPM (role sweet spot: {wpm_min}-{wpm_max} WPM for {role_label}). Trim long mid-sentence pauses to maintain momentum.")
+        else:
+            improvements.append(f"Rapid delivery at {wpm:.0f} WPM vs {wpm_min}-{wpm_max} WPM ideal for {role_label}. Pause briefly after core claims so listeners retain details.")
+
+    # 4. Role-calibrated gaze & posture (only cite as strength or gap once)
+    if eye_contact_pct >= target_eye and len(strengths) < 3:
+        strengths.append(f"Strong lens connection ({eye_contact_pct:.0f}% vs {target_eye}%+ benchmark) built trust during your {category} delivery.")
+    elif eye_contact_pct < target_eye:
+        improvements.append(f"Hold direct camera focus (recorded {eye_contact_pct:.0f}% vs {target_eye}%+ target for {role_label}); place cue notes right next to the webcam.")
+
+    if posture_score >= target_posture and len(strengths) < 3:
+        strengths.append(f"Steady upright alignment ({posture_score:.0f}%) supported breath projection throughout '{role}'.")
+    elif posture_score < target_posture and len(improvements) < 3:
+        improvements.append(f"Raise camera framing slightly and square shoulders (posture {posture_score:.0f}% vs {target_posture}%+ goal) for stronger room presence.")
+
+    # Guarantee concise role-specific non-generic entries if list still < 2
+    if not strengths:
+        strengths.append(f"Completed active {duration}s practice calibrated against the {role_label} evaluation criteria.")
+    if not improvements:
+        improvements.append(rubric["tips"][0])
+
     composite_score = generate_confidence_score(
         eye_contact_percentage=eye_contact_pct,
         wpm=wpm,
@@ -651,43 +836,51 @@ def generate_intelligent_feedback(
         posture_score=posture_score,
         word_count=word_count,
     )
-    # User profile & historical trajectory personalization
-    candidate_name = (user_profile or {}).get("name")
-    past_count = (user_profile or {}).get("total_sessions", 0)
-    conf_delta = (user_profile or {}).get("confidence_delta")
-    eye_delta = (user_profile or {}).get("eye_delta")
+
+    candidate_name = profile.get("name")
+    past_count = profile.get("total_sessions", 0)
+    conf_delta = profile.get("confidence_delta")
+    eye_delta = profile.get("eye_delta")
     name_prefix = f"{candidate_name}, " if candidate_name else ""
+
     if past_count > 0 and conf_delta is not None:
         if conf_delta >= 4:
-            strengths.insert(0, f"Strong upward trajectory: your overall confidence rose by +{conf_delta:.0f}% compared to your previous session (Session #{past_count + 1}).")
+            strengths.insert(0, f"Upward trajectory in {role_label}: score rose +{conf_delta:.0f}% over your previous run (Session #{past_count + 1}).")
         elif conf_delta <= -5:
-            improvements.insert(0, f"Confidence dipped {abs(conf_delta):.0f}% vs your last session — slow down your opening 15 seconds and anchor your gaze.")
-    if past_count > 0 and eye_delta is not None and eye_delta >= 5:
-        strengths.append(f"Noticeable gaze improvement (+{eye_delta:.0f}% eye contact vs your last session).")
+            improvements.insert(0, f"Score dipped {abs(conf_delta):.0f}% vs last run — anchor your opening 15 seconds on '{role}' with steady gaze.")
+    if past_count > 0 and eye_delta is not None and eye_delta >= 5 and len(strengths) < 3:
+        strengths.append(f"Visual improvement (+{eye_delta:.0f}% camera focus gain vs your prior session).")
+
     if language == "hi-IN":
         if composite_score >= 75:
-            strengths.append("हिन्दी/Hinglish delivery में आत्मविश्वास और स्पष्टता बहुत अच्छी रही।")
+            strengths.append("हिन्दी/Hinglish delivery में आत्मविश्वास और विषय पर पकड़ साफ़ दिखी।")
         else:
-            improvements.append("हिन्दी में बोलते समय बीच-बीच में 1 सेकंड का शांत विराम (pause) लें ताकि 'मतलब/अच्छा' जैसे filler शब्द कम हों।")
-    # Executive summary
+            improvements.append("हिन्दी में बोलते समय मुख्य बिंदुओं के बीच 1 सेकंड का शांत विराम (pause) लें ताकि प्रवाह और स्पष्ट बने।")
+
     trend_note = ""
     if past_count > 0 and conf_delta is not None:
-        if conf_delta > 0:
-            trend_note = f" (+{conf_delta:.0f}% vs your last session across {past_count + 1} sessions)."
-        elif conf_delta < 0:
-            trend_note = f" ({conf_delta:.0f}% vs your last session; keep steady across {past_count + 1} sessions)."
-    if composite_score >= 82:
-        summary = f"{name_prefix}high-caliber performance with commanding {eye_contact_pct:.0f}% gaze stability and crisp {wpm:.0f} WPM cadence{trend_note}"
+        trend_note = f" ({conf_delta:+.0f}% vs last run across {past_count + 1} sessions)"
+
+    topic_note = f" covering {terms_phrase}" if top_terms else ""
+    if word_count < 8 or wpm <= 0:
+        summary = f"{name_prefix}completed a visual presence audit on '{role}' ({eye_contact_pct:.0f}% gaze, {posture_score:.0f}% posture){trend_note}; check mic signal and speak 20+ seconds for full {role_label} scoring."
+    elif composite_score >= 82:
+        summary = f"{name_prefix}strong {role_label} run on '{role}'{topic_note}{trend_note} — {wpm:.0f} WPM pace and {eye_contact_pct:.0f}% gaze projected authority."
     elif composite_score >= 68:
-        summary = f"{name_prefix}solid foundation with dependable posture ({posture_score:.0f}%) and {eye_contact_pct:.0f}% gaze{trend_note} Refine pacing to reach top tier."
+        summary = f"{name_prefix}solid {role_label} attempt on '{role}'{topic_note}{trend_note}. Tightening {role_label} structure and hitting {wpm_min}-{wpm_max} WPM will lift you into top tier."
     else:
-        summary = f"{name_prefix}good foundational session{trend_note} Prioritize anchoring your camera gaze and replacing filler words with deliberate pauses."
+        summary = f"{name_prefix}foundational {role_label} run on '{role}'{topic_note}{trend_note}. Focus on {target_eye}%+ camera focus and sharper {category} framing next round."
+
+    role_tips = list(rubric["tips"])
+    if top_terms and category in ("technical", "educator", "debate", "pitch"):
+        role_tips[0] = f"{role_tips[0]} (Apply this directly when discussing {top_terms[0]}.)"
+
     return {
         "summary": summary,
         "strengths": strengths[:3],
         "improvements": improvements[:3],
         "confidence_score": composite_score,
-        "role_specific_tips": role_tips[:2]
+        "role_specific_tips": role_tips[:2],
     }
 
 # Backwards compatibility alias
@@ -722,15 +915,30 @@ async def polish_speech_with_ai(
     topic: str = "General Practice Session",
     user_name: Optional[str] = None,
     language: str = "en-IN",
+    target_role: Optional[str] = None,
+    account_track: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Interprets live STT transcript (fixing phonetic mishears & grammar glitches),
-    elevates it specifically for the practiced topic, and generates tailored vocabulary
-    and tactical model phrasing with zero unrelated hardcoded examples.
+    elevates it specifically for the practiced topic & role track, and generates tailored
+    vocabulary and tactical model phrasing with zero unrelated hardcoded examples.
     """
     clean_text = (transcript or "").strip()
-    category = _detect_scenario_category(topic)
+    category = _detect_scenario_category(topic, target_role=target_role, account_track=account_track)
+    rubric = ROLE_EVALUATION_RUBRICS.get(category, ROLE_EVALUATION_RUBRICS["general"])
     NEUTRAL_STRUCTURAL_POWER = {
+        "educator": [
+            {"phrase": "Think of this through a simple analogy first…", "use": "Building intuitive clarity before formulas or theory"},
+            {"phrase": "Notice why step two depends on step one…", "use": "Scaffolding difficult concepts calmly for students"},
+            {"phrase": "In a practical classroom or industry setting…", "use": "Grounding theory in memorable real-world relevance"},
+            {"phrase": "Take one moment to reflect on this core question…", "use": "Holding audience engagement cleanly"},
+        ],
+        "leadership": [
+            {"phrase": "The bottom-line decision here is…", "use": "Opening executive updates with clarity"},
+            {"phrase": "Across engineering and operations timelines…", "use": "Aligning stakeholders around shared milestones"},
+            {"phrase": "To mitigate the primary execution risk…", "use": "Showing proactive ownership of constraints"},
+            {"phrase": "Our immediate action owner and next checkpoint…", "use": "Closing meetings with decisive accountability"},
+        ],
         "debate": [
             {"phrase": "At the core of this motion…", "use": "Framing your decisive opening stance"},
             {"phrase": "Comparing short-term gains against long-term impact…", "use": "Weighing both sides maturely"},
@@ -808,10 +1016,12 @@ async def polish_speech_with_ai(
                 "alternatives": alts,
                 "reason": reason,
             })
-    prompt = f"""You are an elite human communication coach on VaniDarpan.
-Analyze the speaker's live-recorded transcript below for the practiced topic/scenario:
+    prompt = f"""You are a specialist Communication & Domain Coach on VaniDarpan.
+Analyze the speaker's live-recorded transcript below strictly through their practiced role track:
 TOPIC: "{topic}"
-SCENARIO CATEGORY: {category}
+ROLE TRACK: {rubric["label"]} ({category})
+SPEAKER TARGET ROLE: {target_role or "Not specified"} ({account_track or "General track"})
+ROLE EVALUATION RUBRIC: {rubric["rubric"]}
 LANGUAGE: {language}
 RAW SPOKEN TRANSCRIPT (auto-captured via browser microphone Web Speech API):
 ---
@@ -928,29 +1138,37 @@ Produce STRICT JSON ONLY (no markdown code fences) matching this exact schema:
             continue
         upgraded = re.sub(r'\b' + re.escape(weak) + r'\b', alts[0], upgraded, flags=re.IGNORECASE)
     # Condense cleanly if speech was a single long run-on wall of text
-    if category == "technical":
+    if category == "educator":
         enhanced = (
-            f"{upgraded} Highlighting how each architectural layer works together—and why privacy and responsiveness shaped those choices—turns a feature walkthrough into a confident technical defense."
+            f"{upgraded} Anchoring this explanation on \"{topic}\" with an intuitive everyday analogy first, followed by one interactive takeaway question, builds unmistakable classroom authority."
+        )
+    elif category == "leadership":
+        enhanced = (
+            f"{upgraded} Stating the bottom-line priority upfront, weighing key execution risks across teams, and naming a clear next milestone gives stakeholders immediate confidence."
+        )
+    elif category == "technical":
+        enhanced = (
+            f"{upgraded} Highlighting how each architectural layer works together—and why latency, reliability, or privacy shaped those trade-offs—turns a feature summary into a crisp technical defense."
         )
     elif category == "debate":
         enhanced = (
-            f"{upgraded} Anchoring this position with one clear real-world trade-off ensures your contention holds strong against counter-arguments."
+            f"{upgraded} Pairing this contention on \"{topic}\" with one real-world precedent and addressing the strongest counter-view makes your rebuttal stand out."
         )
     elif category == "interview":
         enhanced = (
-            f"{upgraded} Emphasizing personal ownership, the decisions behind your actions, and the measurable result makes this response stand out in interviews."
+            f"{upgraded} Emphasizing personal ownership, the decisions behind your actions, and one measurable result elevates this answer for placement or HR evaluators."
         )
     elif category == "speaking":
         enhanced = (
-            f"{upgraded} Delivering your opening hook with steady eye gaze and pausing 1 second before your closing takeaway amplifies audience impact."
+            f"{upgraded} Opening \"{topic}\" with steady camera focus and pausing one full second before your closing line amplifies stage resonance."
         )
     elif category == "pitch":
         enhanced = (
-            f"{upgraded} Leading immediately with the user friction and closing with concrete traction makes the value unmistakable."
+            f"{upgraded} Leading immediately with the user friction and closing with concrete proof or pilot milestones makes your pitch persuasive."
         )
     else:
         enhanced = (
-            f"{upgraded} Pairing clear structure with unhurried pacing helps listeners retain your main point effortlessly."
+            f"{upgraded} Structuring \"{topic}\" around two concrete points with calm transitions ensures listeners retain your core message."
         )
     upgrades = []
     if repaired != clean_text:

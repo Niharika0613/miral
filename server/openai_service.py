@@ -2,7 +2,7 @@
 Audio Transcription Engine for VaniDarpan.
 Supports:
 1. Groq Whisper Large-v3-Turbo (GROQ_API_KEY) - fast, verbatim Hindi/English/Hinglish preserving um/uh fillers
-2. Google Gemini Flash Audio (GEMINI_API_KEY) - multimodal verbatim transcription preserving fillers
+2. Google Gemini Flash Audio (GEMINI_API_KEY / GOOGLE_API_KEY) - multimodal verbatim transcription preserving fillers
 3. Local Vosk fallback (only when ffmpeg + vosk model exist)
 Returns empty string ("") on unavailability — NEVER injects fake/mock transcripts.
 """
@@ -30,6 +30,29 @@ from config import settings
 _vosk_model: Optional[object] = None
 
 
+def _clean_key(val: Optional[str]) -> Optional[str]:
+    if not val:
+        return None
+    v = val.strip().strip('"').strip("'")
+    low = v.lower()
+    if not v or "your_" in low or "placeholder" in low or low in ("none", "null", "changeme"):
+        return None
+    return v
+
+
+def _detect_audio_mime(file_path: str) -> str:
+    ext = os.path.splitext(file_path)[1].lower()
+    if ext in (".mp4", ".m4a"):
+        return "audio/mp4"
+    if ext == ".ogg":
+        return "audio/ogg"
+    if ext == ".wav":
+        return "audio/wav"
+    if ext == ".mp3":
+        return "audio/mp3"
+    return "audio/webm"
+
+
 def _get_vosk_model():
     global _vosk_model
     if not VOSK_AVAILABLE:
@@ -43,22 +66,24 @@ def _get_vosk_model():
 
 
 async def _transcribe_with_groq(audio_file_path: str, language: str = "en-IN") -> str:
-    api_key = os.getenv("GROQ_API_KEY")
+    api_key = _clean_key(os.getenv("GROQ_API_KEY"))
     if not api_key or not os.path.exists(audio_file_path):
         return ""
     file_size = os.path.getsize(audio_file_path)
-    if file_size < 1200 or file_size > 24 * 1024 * 1024:
+    if file_size < 400 or file_size > 24 * 1024 * 1024:
         return ""
 
     lang_code = "hi" if language and language.lower().startswith("hi") else "en"
+    mime_type = _detect_audio_mime(audio_file_path)
     prompt_hint = (
-        "Verbatim speech transcript. Keep every single word, repetition, and filler sound "
-        "including um, uh, uhm, er, ah, hmm, like, basically, actually, matlab, yaani, achha, hai na."
+        "Verbatim speech transcript in Indian English / Hinglish / Hindi. "
+        "Keep every spoken word, repetition, and hesitation sound such as um, uh, er, ah, hmm, like, basically, actually, matlab, yaani. "
+        "Domain terms may include VaniDarpan, PostgreSQL, Supabase, MediaPipe, FaceMesh, Groq, Ollama, Gemini, interview, debate, keynote."
     )
     try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
+        async with httpx.AsyncClient(timeout=22.0) as client:
             with open(audio_file_path, "rb") as af:
-                files = {"file": (os.path.basename(audio_file_path), af, "audio/webm")}
+                files = {"file": (os.path.basename(audio_file_path), af, mime_type)}
                 data = {
                     "model": "whisper-large-v3-turbo",
                     "prompt": prompt_hint,
@@ -75,54 +100,63 @@ async def _transcribe_with_groq(audio_file_path: str, language: str = "en-IN") -
                 if resp.status_code == 200:
                     txt = (resp.json().get("text") or "").strip()
                     return txt
+                print(f"[AUDIO TRANSCRIBE] Groq status={resp.status_code}: {resp.text[:180]}")
     except Exception as e:
         print(f"[AUDIO TRANSCRIBE] Groq Whisper skipped: {e}")
     return ""
 
 
 async def _transcribe_with_gemini(audio_file_path: str, language: str = "en-IN") -> str:
-    api_key = os.getenv("GEMINI_API_KEY")
+    api_key = _clean_key(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"))
     if not api_key or not os.path.exists(audio_file_path):
         return ""
     file_size = os.path.getsize(audio_file_path)
-    if file_size < 1200 or file_size > 10 * 1024 * 1024:
+    if file_size < 400 or file_size > 12 * 1024 * 1024:
         return ""
 
     try:
         with open(audio_file_path, "rb") as af:
             audio_b64 = base64.b64encode(af.read()).decode("utf-8")
 
-        ext = os.path.splitext(audio_file_path)[1].lower()
-        mime_type = "audio/mp3" if ext == ".mp3" else ("audio/wav" if ext == ".wav" else "audio/webm")
+        mime_type = _detect_audio_mime(audio_file_path)
         prompt = (
-            f"Transcribe this audio strictly VERBATIM (primary language mode: {language}). "
-            "Do NOT clean up grammar and do NOT remove filler sounds. "
-            "Preserve every hesitation sound like um, uh, er, ah, hmm, like, basically, actually, matlab, yaani, achha, and repeated words. "
-            "If the audio is silent or unintelligible, return an empty string. Return ONLY the transcript text."
+            f"Transcribe this audio strictly VERBATIM (primary spoken language: {language}). "
+            "Do NOT omit repeated words or hesitation fillers like um, uh, er, ah, hmm, like, basically, actually, matlab, yaani. "
+            "Interpret technical/proper terms accurately from sound (e.g., VaniDarpan, PostgreSQL, Supabase, FaceMesh, MediaPipe, Groq, Ollama). "
+            "If there is only silence or background noise, return an empty string. Return ONLY the transcript text."
         )
-        payload = {
-            "contents": [{
-                "parts": [
-                    {"text": prompt},
-                    {"inline_data": {"mime_type": mime_type, "data": audio_b64}}
-                ]
-            }],
-            "generationConfig": {"temperature": 0.0}
-        }
-        async with httpx.AsyncClient(timeout=25.0) as client:
-            for model_id in ("gemini-2.5-flash", "gemini-2.0-flash"):
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
-                resp = await client.post(url, json=payload)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-                    out_txt = "".join(p.get("text", "") for p in parts).strip()
-                    if out_txt.lower() in {"(silence)", "silence", "none", "no speech", "[silence]"}:
-                        return ""
-                    if out_txt:
+        async with httpx.AsyncClient(timeout=22.0) as client:
+            for model_id in ("gemini-2.0-flash", "gemini-2.5-flash"):
+                try:
+                    gen_cfg = {"temperature": 0.0}
+                    if "2.5" in model_id:
+                        gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+                    payload = {
+                        "contents": [{
+                            "parts": [
+                                {"text": prompt},
+                                {"inline_data": {"mime_type": mime_type, "data": audio_b64}}
+                            ]
+                        }],
+                        "generationConfig": gen_cfg,
+                    }
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
+                    resp = await client.post(url, json=payload)
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+                        out_txt = "".join(
+                            p.get("text", "")
+                            for p in parts
+                            if isinstance(p, dict) and not p.get("thought")
+                        ).strip()
+                        if out_txt.lower() in {"(silence)", "silence", "none", "no speech", "[silence]", ""}:
+                            return ""
                         return out_txt
-                else:
-                    print(f"[AUDIO TRANSCRIBE] Gemini {model_id} status={resp.status_code}")
+                    else:
+                        print(f"[AUDIO TRANSCRIBE] Gemini {model_id} status={resp.status_code}: {resp.text[:160]}")
+                except Exception as model_err:
+                    print(f"[AUDIO TRANSCRIBE] Gemini {model_id} skipped: {model_err}")
     except Exception as e:
         print(f"[AUDIO TRANSCRIBE] Gemini Audio skipped: {e}")
     return ""
